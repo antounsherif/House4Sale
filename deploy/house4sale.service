@@ -1,0 +1,16 @@
+# systemd unit for running House4Sale on a home server (e.g. a Proxmox LXC/VM).
+# Install:  cp deploy/house4sale.service /etc/systemd/system/ && systemctl enable --now house4sale
+[Unit]
+Description=House4Sale
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=house4sale
+WorkingDirectory=/opt/house4sale
+Environment=HOST=0.0.0.0 PORT=8765 NO_BROWSER=1 DATA_DIR=/opt/house4sale/data
+ExecStart=/usr/bin/python3 /opt/house4sale/app.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

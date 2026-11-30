@@ -1,0 +1,10 @@
+# Runs every saved search once and records new listings (triggered by house4sale-check.timer).
+[Unit]
+Description=House4Sale new-listing check
+
+[Service]
+Type=oneshot
+User=house4sale
+WorkingDirectory=/opt/house4sale
+Environment=DATA_DIR=/opt/house4sale/data
+ExecStart=/usr/bin/python3 /opt/house4sale/app.py check

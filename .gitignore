@@ -1,0 +1,6 @@
+# personal data: ratings, notes, settings, saved searches, seen-history
+data/
+__pycache__/
+*.pyc
+.DS_Store
+.claude/settings.local.json
