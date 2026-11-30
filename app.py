@@ -450,21 +450,36 @@ def notify(title, message):
         subprocess.run(["osascript", "-e", script], check=False)
 
 
-def push(title, message, click=None):
-    """Phone push via ntfy (https://ntfy.sh). Topic is set in the app's Saved searches tab."""
-    topic = (load_json(SETTINGS_FILE, {}).get("ntfy_topic") or "").strip()
-    if not topic:
-        return False
-    server = "https://ntfy.sh"
-    if topic.startswith("http"):  # a self-hosted ntfy: https://host/topic
-        server, topic = topic.rstrip("/").rsplit("/", 1)
-    msg = {"topic": topic, "title": title, "message": message, "tags": ["house"]}
-    if click:
-        msg["click"] = click
-    req = urllib.request.Request(server + "/", data=json.dumps(msg).encode(),
-                                 headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(req, timeout=15):
-        return True
+def push(title, message, click=None, subtitle=None, image=None):
+    """Phone notification. Sent to every channel set up in the app's Saved searches tab:
+    a Home Assistant webhook (forwarded to the HA phone app) and/or an ntfy topic."""
+    st = load_json(SETTINGS_FILE, {})
+    sent = False
+    hook = (st.get("ha_webhook_url") or "").strip()
+    if hook:
+        body = {"title": title, "message": message}
+        for k, v in (("url", click), ("subtitle", subtitle), ("image", image)):
+            if v:
+                body[k] = v
+        req = urllib.request.Request(hook, data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=15):
+            sent = True
+    topic = (st.get("ntfy_topic") or "").strip()
+    if topic:
+        server = "https://ntfy.sh"
+        if topic.startswith("http"):  # a self-hosted ntfy: https://host/topic
+            server, topic = topic.rstrip("/").rsplit("/", 1)
+        msg = {"topic": topic, "title": title, "message": (subtitle + "\n" if subtitle else "") + message, "tags": ["house"]}
+        if click:
+            msg["click"] = click
+        if image:
+            msg["attach"] = image
+        req = urllib.request.Request(server + "/", data=json.dumps(msg).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=15):
+            sent = True
+    return sent
 
 
 def check_saved_searches():
@@ -489,13 +504,22 @@ def check_saved_searches():
         total_new += len(new)
         if new:
             notify("House4Sale", f"{len(new)} new listing(s) for “{s['name']}”")
-            lines = [f"{l['address'].split(',')[0]}: {l['beds'] or '?'} bed, "
-                     f"land {int(l['land_area']) if l['land_area'] else '?'} m², {l['display_price'] or 'price on request'}"
-                     for l in new[:5]]
-            if len(new) > 5:
-                lines.append(f"…and {len(new) - 5} more")
+            def facts(l):
+                return " · ".join(x for x in (
+                    f"{l['beds']} bed" if l["beds"] else "", f"{l['baths']} bath" if l["baths"] else "",
+                    f"land {int(l['land_area'])} m²" if l["land_area"] else "",
+                    l["display_price"] or "price on request") if x)
+            first = new[0]
+            if len(new) == 1:
+                title, subtitle, message = f"🏡 New listing · {s['name']}", first["address"].split(",")[0] + (f", {first['suburb']}" if first["suburb"] else ""), facts(first)
+            else:
+                title = f"🏡 {len(new)} new listings · {s['name']}"
+                subtitle = f"{first['address'].split(',')[0]} and {len(new) - 1} more"
+                message = "\n".join(f"{l['address'].split(',')[0]}: {facts(l)}" for l in new[:5])
+                if len(new) > 5:
+                    message += f"\n…and {len(new) - 5} more"
             try:
-                push(f"{len(new)} new: {s['name']}", "\n".join(lines), new[0]["url"] if len(new) == 1 else None)
+                push(title, message, first["url"] if len(new) == 1 else None, subtitle, first.get("image"))
             except Exception as e:
                 print("Push notification failed:", e)
     save_json(SEEN_FILE, seen)
@@ -590,8 +614,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(searches)
         elif u.path == "/api/notify-test":
             def run():
-                if not push("House4Sale test", "Notifications work. New homes in your saved searches will show up here."):
-                    raise ValueError("No ntfy topic saved yet")
+                if not push("🏡 House4Sale test", "Notifications work. New homes in your saved searches will show up like this.",
+                            subtitle="Test notification"):
+                    raise ValueError("No notification channel saved yet")
                 self._json({"ok": True})
             self._wrap(run)
         elif u.path == "/api/settings":

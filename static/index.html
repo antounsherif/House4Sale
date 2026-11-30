@@ -188,8 +188,12 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
     <div class="saved" id="savedList"></div>
     <div class="notify">
       <b>Phone notifications for new listings</b>
-      <span>Saved searches are checked every 2 hours (7am–9pm). To get a push notification on your phone, install the free <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy</a> app, subscribe to the topic below, and save it here. Anyone who knows the topic name can read it, so keep the random one.</span>
-      <div class="pair"><input id="ntfyTopic" placeholder="ntfy topic"><button class="btn" type="button" id="ntfySave">Save</button><button class="btn ghost" type="button" id="ntfyTest">Test</button></div>
+      <span>Saved searches are checked every 2 hours (7am–9pm) and new homes are sent to your phone through whichever channels are filled in. Leave a box empty to turn that channel off.</span>
+      <label>Home Assistant webhook URL (alerts arrive through the HA app)
+        <input id="haHook" placeholder="http://homeassistant:8123/api/webhook/…"></label>
+      <label>ntfy topic (alerts arrive in the ntfy app, with its own icon; optional)
+        <input id="ntfyTopic" placeholder="e.g. house4sale-k3j9x2"></label>
+      <div class="btns"><button class="btn" type="button" id="ntfySave">Save</button><button class="btn ghost" type="button" id="ntfyTest">Send test</button></div>
       <small id="ntfyMsg"></small>
     </div>
   </div>
@@ -545,12 +549,15 @@ $('#setHome').onclick = async () => {
 // ---------- phone notifications (ntfy)
 async function loadNtfy() {
   const st = await api('/api/settings');
-  $('#ntfyTopic').value = st.ntfy_topic || 'house4sale-' + Math.random().toString(36).slice(2, 12);
-  $('#ntfyMsg').textContent = st.ntfy_topic ? 'Notifications are on.' : 'Not set up yet. This random topic is a suggestion; press Save to use it.';
+  $('#haHook').value = st.ha_webhook_url || '';
+  $('#ntfyTopic').value = st.ntfy_topic || '';
+  const on = [st.ha_webhook_url && 'Home Assistant', st.ntfy_topic && 'ntfy'].filter(Boolean);
+  $('#ntfyMsg').textContent = on.length ? `Notifications are on (${on.join(' + ')}).` : 'Notifications are off.';
 }
 $('#ntfySave').onclick = async () => {
-  await api('/api/settings', {method:'POST', body:{ntfy_topic: $('#ntfyTopic').value.trim()}});
-  $('#ntfyMsg').textContent = $('#ntfyTopic').value.trim() ? 'Saved. Press Test to check your phone gets it.' : 'Notifications turned off.';
+  await api('/api/settings', {method:'POST', body:{ha_webhook_url: $('#haHook').value.trim(), ntfy_topic: $('#ntfyTopic').value.trim()}});
+  await loadNtfy();
+  $('#ntfyMsg').textContent += ' Saved.';
 };
 $('#ntfyTest').onclick = async () => {
   try { await api('/api/notify-test', {method:'POST', body:{}}); $('#ntfyMsg').textContent = 'Test sent. Check your phone.'; }

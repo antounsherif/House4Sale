@@ -24,7 +24,9 @@ This opens http://localhost:8765. You only need Python 3; there's nothing to ins
 
 Save a search (a circle, suburbs or a map area, plus filters). On the server, every saved search is checked every 2 hours from 7am to 9pm, and you get a phone notification listing any new homes.
 
-Phone notifications use [ntfy](https://ntfy.sh), which is free and needs no account:
+Notifications can go through **Home Assistant** (the HA phone app; set up in this install, with a webhook automation named "House4Sale new listings") and/or **[ntfy](https://ntfy.sh)** (its own app and icon). Enter either in **Saved searches → Phone notifications**. Alerts show 🏡, a subtitle and the listing photo, and stack in their own group.
+
+To use ntfy (free, no account):
 
 1. Install the ntfy app (iOS or Android).
 2. In House4Sale, open **Saved searches**. Under **Phone notifications**, keep the suggested random topic and press **Save**.
