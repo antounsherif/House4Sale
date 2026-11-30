@@ -4,6 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>House4Sale</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="manifest" href="/static/manifest.json">
+<meta name="theme-color" content="#0f766e">
+<meta name="apple-mobile-web-app-title" content="House4Sale">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <style>
@@ -65,6 +70,15 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 #lookup .group button{border:0;background:none;cursor:pointer;font-size:16px;color:var(--muted);padding:0 4px}
 .badge.status{background:#475569} .badge.status.for_sale{background:#16a34a}
 .pin.lookup{background:#7c3aed;color:#fff;border-color:#7c3aed}
+.chip select{width:auto;padding:0 2px;border:0;border-radius:4px;font:inherit;font-weight:600;background:rgba(255,255,255,.25);color:inherit}
+.chip select option{color:#000}
+.circlebtn{position:absolute;z-index:500;top:10px;left:56px}
+.circlebtn.on{background:#7c3aed}
+.leaflet-container.drawing{cursor:crosshair}
+.handle{width:14px;height:14px;border-radius:50%;background:#fff;border:3px solid #7c3aed;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:ew-resize}
+.handle.c{cursor:move}
+.notify{margin:12px 16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;font-size:12px;display:flex;flex-direction:column;gap:6px}
+.notify .pair input{flex:1}
 .badge.new{background:var(--new)} .badge.sold{background:#dc2626} .badge.unseen{background:var(--unseen)}
 .card .meta .locate{margin-left:auto;background:none;border:1px solid var(--line);border-radius:6px;color:var(--ink);cursor:pointer;font:inherit;font-size:11px;padding:1px 6px}
 .rate{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}
@@ -103,7 +117,7 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 <div class="app">
 <aside>
   <header>
-    <h1>🏡 House4Sale</h1>
+    <h1><img src="/static/icon.svg" alt="" style="width:26px;height:26px;vertical-align:-6px;margin-right:6px">House4Sale</h1>
     <p>Homes for sale from homes.co.nz. Move the map to pick an area, set filters, then search.</p>
     <div class="tabs">
       <button data-tab="search" class="on">Search</button>
@@ -164,7 +178,7 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
     </form>
     <div class="note">Price filter uses homes.co.nz's own matching (many listings are auction/negotiation with no asking price). Land/floor sizes come from council records.</div>
     <div class="status"><span id="status">Pick an area and press Search.</span>
-      <select id="sort"><option value="listed">Newest</option><option value="land">Largest land</option><option value="floor">Largest floor</option><option value="est_lo">Estimate ↑</option><option value="est_hi">Estimate ↓</option></select>
+      <select id="sort"><option value="listed">Newest</option><option value="near" hidden>Nearest</option><option value="land">Largest land</option><option value="floor">Largest floor</option><option value="est_lo">Estimate ↑</option><option value="est_hi">Estimate ↓</option></select>
     </div>
     <div class="list" id="lookup" hidden></div>
     <div class="list" id="list"></div>
@@ -172,7 +186,12 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 
   <div class="scroll" id="tab-saved" hidden>
     <div class="saved" id="savedList"></div>
-    <div class="note">Tip: run <code>python3 app.py check</code> (or schedule it) to get a Mac notification when saved searches have new listings.</div>
+    <div class="notify">
+      <b>Phone notifications for new listings</b>
+      <span>Saved searches are checked every 2 hours (7am–9pm). To get a push notification on your phone, install the free <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy</a> app, subscribe to the topic below, and save it here. Anyone who knows the topic name can read it, so keep the random one.</span>
+      <div class="pair"><input id="ntfyTopic" placeholder="ntfy topic"><button class="btn" type="button" id="ntfySave">Save</button><button class="btn ghost" type="button" id="ntfyTest">Test</button></div>
+      <small id="ntfyMsg"></small>
+    </div>
   </div>
 
   <div class="scroll" id="tab-shortlist" hidden>
@@ -183,6 +202,7 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 <div class="maparea">
   <div id="map"></div>
   <button class="btn mapbtn" id="mapSearch">Search this area</button>
+  <button class="btn circlebtn" id="drawCircle" title="Click the map to place a circle; drag its edge to resize">◎ Draw a circle</button>
   <button class="btn ghost homebtn" id="setHome" title="Open the app here next time (also remembers picked suburbs)">📍 Make this my default view</button>
 </div>
 </div>
@@ -214,22 +234,64 @@ async function api(path, opts={}) {
 function bounds() { const b = map.getBounds();
   return {n:b.getNorth(), s:b.getSouth(), e:b.getEast(), w:b.getWest()}; }
 let areas = [];  // suburbs/towns the search is limited to
+let radius = null;  // {lat, lng, km, name}: a circle the search is limited to (instead of suburbs)
+const KMS = [0.5, 1, 2, 3, 5, 10, 20];
 function filters() {
   const f = {}; const fd = new FormData($('#f'));
   for (const [k,v] of fd) if (v !== '') f[k] = v === 'on' ? true : v;
-  if (areas.length) f.areas = areas;
+  if (radius) f.radius = radius; else if (areas.length) f.areas = areas;
   return f;
 }
 function renderChips() {
-  $('#chips').innerHTML = areas.length
-    ? 'Only in: ' + areas.map((a,i) => `<span class="chip">${esc(a.name.split(',')[0])}<button type="button" data-i="${i}" title="Remove">×</button></span>`).join('')
-    : '';
-  $('#chips').querySelectorAll('button').forEach(b => b.onclick = () => { areas.splice(b.dataset.i, 1); renderChips(); });
-  $('#go').textContent = areas.length ? `Search ${areas.length === 1 ? areas[0].name.split(',')[0] : areas.length + ' areas'}` : 'Search this map area';
+  if (radius) {
+    $('#chips').innerHTML = `Only within: <span class="chip"><select id="km" title="Radius">${KMS.map(k => `<option value="${k}" ${k == radius.km ? 'selected' : ''}>${k} km</option>`).join('')}${KMS.includes(radius.km) ? '' : `<option selected value="${radius.km}">${radius.km} km</option>`}</select> of ${esc(radius.name)}<button type="button" title="Remove circle">×</button></span>`;
+    $('#km').onchange = e => { radius.km = +e.target.value; renderChips(); };
+    $('#chips button').onclick = () => { radius = null; renderChips(); };
+    $('#go').textContent = `Search within ${radius.km} km`;
+  } else {
+    $('#chips').innerHTML = areas.length
+      ? 'Only in: ' + areas.map((a,i) => `<span class="chip">${esc(a.name.split(',')[0])}<button type="button" data-i="${i}" title="Remove">×</button></span>`).join('')
+      : '';
+    $('#chips').querySelectorAll('button').forEach(b => b.onclick = () => { areas.splice(b.dataset.i, 1); renderChips(); });
+    $('#go').textContent = areas.length ? `Search ${areas.length === 1 ? areas[0].name.split(',')[0] : areas.length + ' areas'}` : 'Search this map area';
+  }
+  drawRadius();
   saveUI();
 }
+
+// ---------- circle on the map: click to place, drag the centre to move, drag the edge dot to resize
+const circleLayer = L.layerGroup().addTo(map);
+let drawing = false;
+function edgePoint(r) { return [r.lat, r.lng + r.km / (111 * Math.cos(r.lat * Math.PI / 180))]; }
+function drawRadius() {
+  circleLayer.clearLayers();
+  if (!radius) return;
+  const circle = L.circle([radius.lat, radius.lng], {radius: radius.km * 1000, color:'#7c3aed', weight:2, fillOpacity:.06, interactive:false}).addTo(circleLayer);
+  const centre = L.marker([radius.lat, radius.lng], {draggable:true, icon:L.divIcon({className:'', html:'<div class="handle c" title="Drag to move"></div>', iconSize:[20,20], iconAnchor:[10,10]})}).addTo(circleLayer);
+  const edge = L.marker(edgePoint(radius), {draggable:true, icon:L.divIcon({className:'', html:'<div class="handle" title="Drag to resize"></div>', iconSize:[20,20], iconAnchor:[10,10]})}).addTo(circleLayer);
+  centre.on('drag', e => { const p = e.latlng; circle.setLatLng(p); edge.setLatLng(edgePoint({...radius, lat:p.lat, lng:p.lng})); });
+  centre.on('dragend', e => { const p = e.target.getLatLng(); radius = {...radius, lat:p.lat, lng:p.lng, name:'map point'}; renderChips(); });
+  edge.on('drag', e => circle.setRadius(map.distance([radius.lat, radius.lng], e.latlng)));
+  edge.on('dragend', e => { radius.km = Math.max(0.2, Math.round(map.distance([radius.lat, radius.lng], e.target.getLatLng()) / 100) / 10); renderChips(); });
+}
+function setRadius(lat, lng, name) {
+  radius = {lat, lng, km: radius?.km || 2, name};
+  areas = []; renderChips();
+  map.fitBounds(L.latLng(lat, lng).toBounds(radius.km * 2700), {maxZoom: 16});
+}
+$('#drawCircle').onclick = () => {
+  drawing = !drawing;
+  $('#drawCircle').classList.toggle('on', drawing);
+  $('#drawCircle').textContent = drawing ? 'Click the map for the centre…' : '◎ Draw a circle';
+  map.getContainer().classList.toggle('drawing', drawing);
+};
+map.on('click', e => {
+  if (!drawing) return;
+  $('#drawCircle').click();  // leave drawing mode
+  setRadius(e.latlng.lat, e.latlng.lng, 'map point');
+});
 function setFilters(f) {
-  areas = f.areas ? [...f.areas] : []; renderChips();
+  areas = f.areas ? [...f.areas] : []; radius = f.radius ? {...f.radius} : null; renderChips();
   for (const el of $('#f').elements) {
     if (!el.name) continue;
     if (el.type === 'checkbox') el.checked = !!f[el.name]; else el.value = f[el.name] ?? '';
@@ -252,6 +314,7 @@ $('#loc').addEventListener('input', e => {
         map.setView([r.lat, r.lng], r.type === 2 ? 14 : r.type === 1 ? 12 : 16);
         if (isArea(r)) {
           const a = r.type === 1 ? {kind:'city', id:r.city_id} : {kind:'suburb', id:r.suburb_id};
+          radius = null;
           if (!areas.some(x => x.kind === a.kind && x.id === a.id)) areas.push({...a, name:r.title, lat:r.lat, lng:r.lng});
           renderChips(); $('#loc').value = '';
         } else if (r.type === 4) { $('#loc').value = ''; lookupAddress(r); }
@@ -281,7 +344,7 @@ function renderLookup() {
   const box = $('#lookup'); lookupLayer.clearLayers();
   box.hidden = !lookup;
   if (!lookup) return;
-  const head = `<div class="group"><span>Address lookup</span><button title="Close" id="closeLookup">×</button></div>`;
+  const head = `<div class="group"><span>Address lookup</span><span>${lookup.lat != null ? '<button title="Search for homes in a circle around this address" id="circleHere" style="font-size:12px">◎ Search around here</button>' : ''}<button title="Close" id="closeLookup">×</button></span></div>`;
   if (lookup.loading) box.innerHTML = head + `<div class="note">Looking up ${esc(lookup.address)}…</div>`;
   else if (lookup.missing) box.innerHTML = head + `<div class="note">homes.co.nz has no property record at ${esc(lookup.address)}.</div>`;
   else {
@@ -292,6 +355,8 @@ function renderLookup() {
       .addTo(lookupLayer);
   }
   $('#closeLookup').onclick = () => { lookup = null; renderLookup(); };
+  const ch = $('#circleHere');
+  if (ch) ch.onclick = () => { setRadius(lookup.lat, lookup.lng, lookup.address.split(',')[0]); runSearch(); };
 }
 
 // ---------- search
@@ -299,7 +364,7 @@ async function runSearch(useMap, area) {
   $('#status').textContent = 'Searching homes.co.nz… (large areas with few filters can take ~20s)';
   $('#list').innerHTML = '';
   try {
-    const f = filters(); if (useMap === true) delete f.areas;
+    const f = filters(); if (useMap === true) { delete f.areas; delete f.radius; }
     // Remember the exact area searched: on reload the window may be a different size.
     const b = area || bounds();
     lastSearch = {useMap: useMap === true, bounds: b}; saveUI();
@@ -311,7 +376,10 @@ async function runSearch(useMap, area) {
     $('#status').textContent = msg;
     render();
     const pts = results.filter(l => l.lat != null).map(l => [l.lat, l.lng]);
-    if (f.areas && pts.length) map.fitBounds(pts, {padding:[30,30], maxZoom:15});
+    if (f.radius) map.fitBounds(L.latLng(f.radius.lat, f.radius.lng).toBounds(f.radius.km * 2700));
+    else if (f.areas && pts.length) map.fitBounds(pts, {padding:[30,30], maxZoom:15});
+    $('#sort').querySelector('[value=near]').hidden = !f.radius;
+    if (!f.radius && $('#sort').value === 'near') $('#sort').value = 'listed';
   } catch (e) { $('#status').textContent = 'Error: ' + e.message; }
 }
 $('#f').addEventListener('submit', e => { e.preventDefault(); runSearch(); });
@@ -323,6 +391,7 @@ function sorted(list) {
   const est = l => parseShort(l.estimate);
   const by = {
     listed: (x,y) => (y.listed||'').localeCompare(x.listed||''),
+    near: (x,y) => (x.distance_km ?? 1e9) - (y.distance_km ?? 1e9),
     land: (x,y) => (y.land_area||0) - (x.land_area||0),
     floor: (x,y) => (y.floor_area||0) - (x.floor_area||0),
     est_lo: (x,y) => (est(x)??1e12) - (est(y)??1e12),
@@ -344,6 +413,7 @@ function cardHTML(l) {
         <span>🛏 ${l.beds ?? '?'}</span><span>🛁 ${l.baths ?? '?'}</span><span>🚗 ${l.cars ?? '–'}</span>
         <span>🌳 ${fmtArea(l.land_area)}</span><span>📐 ${fmtArea(l.floor_area)}</span>
         ${l.cv_short ? `<span>CV $${esc(l.cv_short)}</span>` : ''}
+        ${l.distance_km != null ? `<span title="Distance from the circle's centre">📏 ${l.distance_km < 1 ? Math.round(l.distance_km * 1000) + ' m' : l.distance_km.toFixed(1) + ' km'}</span>` : ''}
       </div>
       <div class="meta">
         ${isNew ? '<span class="badge new">New</span>' : ''}
@@ -429,7 +499,7 @@ async function loadSaved() {
   $('#savedList').querySelectorAll('.row').forEach(r => {
     const x = s[r.dataset.i];
     r.querySelector('[data-act=run]').onclick = () => {
-      setFilters(x.filters); if (!x.filters.areas) map.fitBounds([[x.bounds.s, x.bounds.w],[x.bounds.n, x.bounds.e]]);
+      setFilters(x.filters); if (!x.filters.areas && !x.filters.radius) map.fitBounds([[x.bounds.s, x.bounds.w],[x.bounds.n, x.bounds.e]]);
       showTab('search'); setTimeout(runSearch, 300);
     };
     r.querySelector('[data-act=del]').onclick = async () => {
@@ -440,7 +510,8 @@ async function loadSaved() {
 }
 function describe(f) {
   const p = [];
-  if (f.areas?.length) p.push(f.areas.map(a => a.name.split(',')[0]).join(' + '));
+  if (f.radius) p.push(`within ${f.radius.km} km of ${f.radius.name}`);
+  else if (f.areas?.length) p.push(f.areas.map(a => a.name.split(',')[0]).join(' + '));
   if (f.beds_min || f.beds_max) p.push(`${f.beds_min||'any'}–${f.beds_max||'any'} bed`);
   if (f.baths_min) p.push(`${f.baths_min}+ bath`);
   if (f.price_min || f.price_max) p.push(`$${f.price_min||0}–${f.price_max||'∞'}`);
@@ -450,7 +521,7 @@ function describe(f) {
   return esc(p.join(', ') || 'any');
 }
 $('#save').onclick = async () => {
-  const name = prompt('Name this search:', areas.map(a => a.name.split(',')[0]).join(' + ') || $('#loc').value || 'My search');
+  const name = prompt('Name this search:', radius ? `${radius.km} km around ${radius.name}` : areas.map(a => a.name.split(',')[0]).join(' + ') || $('#loc').value || 'My search');
   if (!name) return;
   await api('/api/searches', {method:'POST', body:{name, bounds:bounds(), filters:filters()}});
   loadSaved(); $('#status').textContent = `Saved “${name}”.`;
@@ -467,10 +538,26 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showTab
 // ---------- default view (stored server-side so every browser opens in the same place)
 $('#setHome').onclick = async () => {
   const c = map.getCenter();
-  await api('/api/settings', {method:'POST', body:{home:{lat:c.lat, lng:c.lng, zoom:map.getZoom(), areas}}});
+  await api('/api/settings', {method:'POST', body:{home:{lat:c.lat, lng:c.lng, zoom:map.getZoom(), areas, radius}}});
   const old = $('#setHome').textContent; $('#setHome').textContent = '✓ Saved as default view';
   setTimeout(() => $('#setHome').textContent = old, 1800);
 };
+// ---------- phone notifications (ntfy)
+async function loadNtfy() {
+  const st = await api('/api/settings');
+  $('#ntfyTopic').value = st.ntfy_topic || 'house4sale-' + Math.random().toString(36).slice(2, 12);
+  $('#ntfyMsg').textContent = st.ntfy_topic ? 'Notifications are on.' : 'Not set up yet. This random topic is a suggestion; press Save to use it.';
+}
+$('#ntfySave').onclick = async () => {
+  await api('/api/settings', {method:'POST', body:{ntfy_topic: $('#ntfyTopic').value.trim()}});
+  $('#ntfyMsg').textContent = $('#ntfyTopic').value.trim() ? 'Saved. Press Test to check your phone gets it.' : 'Notifications turned off.';
+};
+$('#ntfyTest').onclick = async () => {
+  try { await api('/api/notify-test', {method:'POST', body:{}}); $('#ntfyMsg').textContent = 'Test sent. Check your phone.'; }
+  catch (e) { $('#ntfyMsg').textContent = 'Failed: ' + e.message; }
+};
+loadNtfy().catch(() => {});
+
 // ---------- remember everything across refreshes (data/settings.json, key "ui")
 let currentTab = 'search', lastSearch = null, restoring = true, saveTimer;
 function saveUI() {
@@ -496,7 +583,8 @@ map.on('moveend', saveUI);
   if (ui) { setFilters(ui.filters || {}); $('#sort').value = ui.sort || 'listed'; }
   if (s.home && (!isReload || !ui?.map)) {
     map.setView([s.home.lat, s.home.lng], s.home.zoom);
-    if (s.home.areas?.length && !isReload) { areas = [...s.home.areas]; renderChips(); }
+    if (s.home.radius && !isReload) { radius = {...s.home.radius}; renderChips(); }
+    else if (s.home.areas?.length && !isReload) { areas = [...s.home.areas]; renderChips(); }
   } else if (ui?.map) map.setView([ui.map.lat, ui.map.lng], ui.map.zoom);
   if (ui?.tab) showTab(ui.tab);
   await Promise.all([loadRatings().catch(() => {}), loadSaved().catch(() => {})]);

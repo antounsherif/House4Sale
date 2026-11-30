@@ -1,8 +1,8 @@
 [Unit]
-Description=Check House4Sale saved searches every morning
+Description=Check House4Sale saved searches every 2 hours, 7am-9pm
 
 [Timer]
-OnCalendar=*-*-* 07:00
+OnCalendar=*-*-* 07..21/2:00
 Persistent=true
 
 [Install]

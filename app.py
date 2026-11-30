@@ -364,9 +364,37 @@ def fetch_area(area, f):
     return {**raw, "listings": inside}
 
 
+def km_between(lat1, lng1, lat2, lng2):
+    """Great-circle distance in km."""
+    from math import asin, cos, radians, sin, sqrt
+    dlat, dlng = radians(lat2 - lat1), radians(lng2 - lng1)
+    a = sin(dlat / 2) ** 2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(dlng / 2) ** 2
+    return 6371 * 2 * asin(sqrt(a))
+
+
+def radius_bounds(r):
+    from math import cos, radians
+    dlat = r["km"] / 111.0
+    dlng = r["km"] / (111.0 * max(cos(radians(r["lat"])), 0.01))
+    return {"n": r["lat"] + dlat, "s": r["lat"] - dlat, "e": r["lng"] + dlng, "w": r["lng"] - dlng}
+
+
 def search(bounds, filters, mark_seen=True):
     areas = filters.get("areas") or []
-    if areas:
+    radius = filters.get("radius")
+    if radius:
+        # Fetch the square around the circle, then keep what's inside it.
+        r = {"lat": float(radius["lat"]), "lng": float(radius["lng"]), "km": float(radius["km"])}
+        raw = dict(fetch_listings(radius_bounds(r), filters))
+        inside = []
+        for l in raw["listings"]:
+            if l["lat"] is None:
+                continue
+            d = km_between(r["lat"], r["lng"], l["lat"], l["lng"])
+            if d <= r["km"]:
+                inside.append({**l, "distance_km": round(d, 2)})
+        raw["listings"] = inside
+    elif areas:
         raw = {"listings": [], "total": 0, "truncated": False}
         ids = set()
         for a in areas:
@@ -422,6 +450,23 @@ def notify(title, message):
         subprocess.run(["osascript", "-e", script], check=False)
 
 
+def push(title, message, click=None):
+    """Phone push via ntfy (https://ntfy.sh). Topic is set in the app's Saved searches tab."""
+    topic = (load_json(SETTINGS_FILE, {}).get("ntfy_topic") or "").strip()
+    if not topic:
+        return False
+    server = "https://ntfy.sh"
+    if topic.startswith("http"):  # a self-hosted ntfy: https://host/topic
+        server, topic = topic.rstrip("/").rsplit("/", 1)
+    msg = {"topic": topic, "title": title, "message": message, "tags": ["house"]}
+    if click:
+        msg["click"] = click
+    req = urllib.request.Request(server + "/", data=json.dumps(msg).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=15):
+        return True
+
+
 def check_saved_searches():
     searches = load_json(SEARCHES_FILE, [])
     if not searches:
@@ -444,6 +489,15 @@ def check_saved_searches():
         total_new += len(new)
         if new:
             notify("House4Sale", f"{len(new)} new listing(s) for “{s['name']}”")
+            lines = [f"{l['address'].split(',')[0]}: {l['beds'] or '?'} bed, "
+                     f"land {int(l['land_area']) if l['land_area'] else '?'} m², {l['display_price'] or 'price on request'}"
+                     for l in new[:5]]
+            if len(new) > 5:
+                lines.append(f"…and {len(new) - 5} more")
+            try:
+                push(f"{len(new)} new: {s['name']}", "\n".join(lines), new[0]["url"] if len(new) == 1 else None)
+            except Exception as e:
+                print("Push notification failed:", e)
     save_json(SEEN_FILE, seen)
     save_json(SEARCHES_FILE, searches)
     print(f"\nDone. {total_new} new listing(s).")
@@ -488,6 +542,22 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif u.path.startswith("/static/"):
+            # icons and the web-app manifest; only plain file names inside static/
+            name = u.path[len("/static/"):]
+            types = {".svg": "image/svg+xml", ".png": "image/png", ".json": "application/manifest+json"}
+            ext = os.path.splitext(name)[1]
+            path = os.path.join(STATIC_DIR, name)
+            if "/" in name or name.startswith(".") or ext not in types or not os.path.isfile(path):
+                return self.send_error(404)
+            with open(path, "rb") as f:
+                body = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", types[ext])
+            self.send_header("Cache-Control", "max-age=86400")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif u.path == "/api/address":
             g = lambda k: q.get(k, [""])[0]
             self._wrap(lambda: self._json(lookup_address(float(g("lat")), float(g("lng")), g("property_id") or None, g("title"))))
@@ -518,6 +588,12 @@ class Handler(BaseHTTPRequestHandler):
                                  "created": time.time()})
                 save_json(SEARCHES_FILE, searches)
             self._json(searches)
+        elif u.path == "/api/notify-test":
+            def run():
+                if not push("House4Sale test", "Notifications work. New homes in your saved searches will show up here."):
+                    raise ValueError("No ntfy topic saved yet")
+                self._json({"ok": True})
+            self._wrap(run)
         elif u.path == "/api/settings":
             b = self._body()
             with _lock:

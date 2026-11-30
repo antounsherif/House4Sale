@@ -12,6 +12,7 @@ This opens http://localhost:8765. You only need Python 3; there's nothing to ins
 
 1. Type a suburb or town and pick it from the list. It becomes a chip ("Only in: Howick ×") and results stay inside those suburbs. Add several to search more than one. Or pan/zoom the map and press **Search this area** to search exactly what's on screen.
    Or type a street address and pick it (labelled "address") to look up that one property, whether or not it's for sale. It appears at the top of the results as **Address lookup**, showing whether it's for sale, recently sold (with the price), for rent, or not for sale, along with its estimate, CV, land and floor area. You can rate it like any other home.
+   Or press **◎ Draw a circle** on the map and click where its centre should be. Drag the centre to move it and the edge dot to resize it, or pick a distance (0.5–20 km) in the "Only within" chip. Only homes inside the circle are shown, with their distance; sort by **Nearest** to see the closest first. An address lookup has a **◎ Search around here** button that does the same around that address.
    Press **📍 Make this my default view** (bottom-left of the map) to open the app at that spot, with those suburbs, every time.
 2. Set your filters: bedrooms, bathrooms, price, land area, floor area, how recently it was listed, car spaces, keywords to require or exclude, freehold only, hide auctions.
 3. Press **Search this map area**. Results are newest first and pinned on the map. Orange pins and the **NEW** badge mean the home was listed in the last 7 days. **UNSEEN** means the app hasn't shown you that listing before.
@@ -21,11 +22,23 @@ This opens http://localhost:8765. You only need Python 3; there's nothing to ins
 
 ## Get notified of new listings
 
+Save a search (a circle, suburbs or a map area, plus filters). On the server, every saved search is checked every 2 hours from 7am to 9pm, and you get a phone notification listing any new homes.
+
+Phone notifications use [ntfy](https://ntfy.sh), which is free and needs no account:
+
+1. Install the ntfy app (iOS or Android).
+2. In House4Sale, open **Saved searches**. Under **Phone notifications**, keep the suggested random topic and press **Save**.
+3. In the ntfy app, subscribe to that same topic, then press **Test** in House4Sale.
+
+Anyone who knows the topic name can read the notifications (addresses and prices of new listings), so keep it random. You can also point it at a self-hosted ntfy server by entering a full URL such as `https://ntfy.example.com/house4sale`.
+
+To run a check by hand:
+
 ```bash
 python3 app.py check
 ```
 
-This runs every saved search and prints listings you haven't seen before. On macOS it also shows a notification. You can schedule it (for example with cron, or ask Claude to set up a scheduled task) to check every morning.
+This runs every saved search and prints listings you haven't seen before. On macOS it also shows a desktop notification.
 
 ## Notes
 
@@ -51,7 +64,7 @@ systemctl daemon-reload
 systemctl enable --now house4sale house4sale-check.timer
 ```
 
-Then open `http://<container-ip>:8765` from any device on your network. To move your existing ratings and settings over, copy your Mac's `data/` folder into `/opt/house4sale/data/` (then `chown -R house4sale: /opt/house4sale/data`).
+Then open `http://<container-ip>:8765` from any device on your network. On a phone, use **Add to Home Screen** (Share menu on iPhone, ⋮ menu on Android) to get it as an app with its own icon. To move your existing ratings and settings over, copy your Mac's `data/` folder into `/opt/house4sale/data/` (then `chown -R house4sale: /opt/house4sale/data`).
 
 Settings (environment variables):
 

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- House4Sale: a home on a map, with a location pin -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#14b8a6"/>
+      <stop offset="1" stop-color="#0f766e"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- map streets -->
+  <g stroke="#ffffff" stroke-opacity=".16" stroke-width="14" fill="none" stroke-linecap="round">
+    <path d="M-10 380 L200 300 L522 340"/>
+    <path d="M120 -10 L170 522"/>
+    <path d="M380 -10 L330 220 L400 522"/>
+  </g>
+  <!-- house -->
+  <path d="M96 268 L236 148 L376 268" fill="none" stroke="#ffffff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M132 250 V400 a14 14 0 0 0 14 14 H326 a14 14 0 0 0 14 -14 V250 L236 164 Z" fill="#ffffff"/>
+  <rect x="206" y="320" width="60" height="94" rx="8" fill="#0f766e"/>
+  <rect x="300" y="168" width="30" height="58" rx="5" fill="#ffffff"/>
+  <!-- location pin -->
+  <path d="M380 92 c-46 0 -82 35 -82 80 c0 58 82 136 82 136 s82 -78 82 -136 c0 -45 -36 -80 -82 -80 z" fill="#f59e0b" stroke="#0f766e" stroke-width="12"/>
+  <circle cx="380" cy="170" r="30" fill="#ffffff"/>
+</svg>
