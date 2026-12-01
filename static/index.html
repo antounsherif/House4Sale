@@ -78,6 +78,8 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 .drawbtns{position:absolute;z-index:500;top:10px;left:56px;display:flex;gap:6px}
 .circlebtn.on{background:#7c3aed}
 .hwrap{width:20px;height:20px;display:flex;align-items:center;justify-content:center}
+#undoShape{background:var(--panel);font-weight:600}
+#undoShape[hidden],.drawbtns.sketching #drawCircle{display:none}
 .handle.v{cursor:move}
 .handle.first{background:#7c3aed;cursor:pointer}
 .handle.mid{width:9px;height:9px;border-width:2px;opacity:.8;cursor:copy}
@@ -249,6 +251,7 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
   <div class="drawbtns">
     <button class="btn circlebtn" id="drawCircle" title="Click the map to place a circle; drag its edge to resize">◎ Draw a circle</button>
     <button class="btn circlebtn" id="drawShape" title="Click around the area you want, then click the first corner (or this button) to finish">✏️ Draw an area</button>
+    <button class="btn ghost circlebtn" id="undoShape" hidden title="Remove the last corner (Backspace)">↶ Undo</button>
   </div>
   <button class="btn ghost homebtn" id="setHome" title="Open the app here next time (also remembers picked suburbs)">📍 Make this my default view</button>
 </div>
@@ -361,12 +364,16 @@ function areaText(pts) {
   a = Math.abs(a) / 2;
   return a < 10 ? a.toFixed(1) + ' km²' : Math.round(a) + ' km²';
 }
+function undoCorner() { if (sketch?.length) { sketch.pop(); sketchLabel(); drawShape(); } }
+$('#undoShape').onclick = e => { e.stopPropagation(); undoCorner(); };
+L.DomEvent.disableClickPropagation($('.drawbtns'));
 function sketchLabel() {
   const n = sketch.length;
+  $('#undoShape').hidden = !n;
   $('#drawShape').textContent = n < 3 ? (short() ? `Tap corners… (${n})` : `Click the map to add corners… (${n})`) : (short() ? `✓ Finish (${n})` : `✓ Finish area (${n} corners)`);
 }
 function stopSketch() {
-  sketch = null; map.doubleClickZoom.enable();
+  sketch = null; map.doubleClickZoom.enable(); $('#undoShape').hidden = true; $('.drawbtns').classList.remove('sketching');
   map.getContainer().classList.remove('drawing');
   $('#drawShape').classList.remove('on'); $('#drawShape').textContent = SHAPE_LABEL();
   drawShape();
@@ -378,7 +385,7 @@ function finishSketch() {
 $('#drawShape').onclick = () => {
   if (sketch) { sketch.length >= 3 ? finishSketch() : stopSketch(); return; }
   if (drawing) $('#drawCircle').click();
-  sketch = []; map.doubleClickZoom.disable();
+  sketch = []; map.doubleClickZoom.disable(); $('.drawbtns').classList.add('sketching');
   map.getContainer().classList.add('drawing'); $('#drawShape').classList.add('on');
   sketchLabel(); drawShape();
 };
@@ -386,7 +393,7 @@ document.addEventListener('keydown', e => {
   if (!sketch) return;
   if (e.key === 'Escape') stopSketch();
   else if (e.key === 'Enter' && sketch.length >= 3) finishSketch();
-  else if (e.key === 'Backspace' && sketch.length && !e.target.closest('input,textarea')) { sketch.pop(); sketchLabel(); drawShape(); }
+  else if (e.key === 'Backspace' && !e.target.closest?.('input,textarea,select')) { e.preventDefault(); undoCorner(); }
 });
 function drawShape() {
   shapeLayer.clearLayers();
