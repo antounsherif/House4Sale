@@ -107,6 +107,12 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 .saved{padding:12px 16px;display:flex;flex-direction:column;gap:8px}
 .saved .row{display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 .saved .row b{flex:1}
+.saved .row{cursor:pointer}
+.saved .row:hover{border-color:var(--accent)}
+.editing{display:flex;gap:8px;align-items:center;background:#7c3aed14;border:1px solid #7c3aed;border-radius:8px;padding:7px 10px;font-size:13px}
+.editing span{flex:1}
+.editing[hidden]{display:none}
+.editing button{background:none;border:1px solid var(--line);border-radius:6px;color:var(--ink);font:inherit;font-size:12px;padding:3px 8px;cursor:pointer}
 .saved small{color:var(--muted)}
 #map{height:100%}
 .maparea{position:relative}
@@ -169,6 +175,7 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 
   <div class="scroll" id="tab-search">
     <form id="f" autocomplete="off">
+      <div class="full editing" id="editing" hidden></div>
       <label class="full loc">Suburb / town (pick one or more), or a street address to look up
         <input id="loc" placeholder="e.g. Ponsonby, Hamilton, or 12 Queen Street Otahuhu">
         <div class="sugg" id="sugg" hidden></div>
@@ -661,17 +668,21 @@ async function loadSaved() {
   const s = await api('/api/searches');
   $('#savedList').innerHTML = s.length ? s.map((x,i) => `<div class="row" data-i="${i}">
       <div style="flex:1"><b>${esc(x.name)}</b><br><small>${describe(x.filters)}${x.last_checked ? ' · checked ' + new Date(x.last_checked*1000).toLocaleString() : ''}</small></div>
-      <button class="btn" data-act="run">Run</button><button class="btn ghost" data-act="del">✕</button></div>`).join('')
+      <button class="btn" data-act="run" title="Open it to see the results and change the area or filters">✏️ Open &amp; edit</button><button class="btn ghost" data-act="del" title="Delete">✕</button></div>`).join('')
     : '<div class="empty">No saved searches yet. Set your filters and area, then press “Save search”.</div>';
   $('#savedList').querySelectorAll('.row').forEach(r => {
     const x = s[r.dataset.i];
-    r.querySelector('[data-act=run]').onclick = () => {
+    r.onclick = () => {  // the whole row (or its Open & edit button) opens the search for editing
       setFilters(x.filters); if (!x.filters.areas && !x.filters.radius && !x.filters.shape) map.fitBounds([[x.bounds.s, x.bounds.w],[x.bounds.n, x.bounds.e]]);
+      setEditing(x.name);
       showTab('search'); setTimeout(runSearch, 300);
     };
-    r.querySelector('[data-act=del]').onclick = async () => {
+    r.querySelector('[data-act=del]').onclick = async ev => {
+      ev.stopPropagation();
       if (!confirm(`Delete saved search “${x.name}”?`)) return;
-      await api('/api/searches?name=' + encodeURIComponent(x.name), {method:'DELETE'}); loadSaved();
+      await api('/api/searches?name=' + encodeURIComponent(x.name), {method:'DELETE'});
+      if (editing === x.name) setEditing(null);
+      loadSaved();
     };
   });
 }
@@ -688,12 +699,31 @@ function describe(f) {
   if (f.listed_within_days) p.push(`listed ≤${f.listed_within_days}d`);
   return esc(p.join(', ') || 'any');
 }
-$('#save').onclick = async () => {
-  const name = prompt('Name this search:', radius ? `${radius.km} km around ${radius.name}` : shape ? 'My drawn area' : areas.map(a => a.name.split(',')[0]).join(' + ') || $('#loc').value || 'My search');
+// ---------- editing a saved search: change the area/filters, then "Update" overwrites it (rename allowed)
+let editing = null;  // name of the saved search being edited
+function setEditing(name) {
+  editing = name;
+  const box = $('#editing');
+  box.hidden = !name;
+  if (name) {
+    box.innerHTML = `<span>Editing saved search <b>${esc(name)}</b>. Change the area or filters, then press Update.</span><button type="button" id="saveAsNew">Save as new</button><button type="button" id="stopEdit" title="Stop editing (nothing is changed)">Done</button>`;
+    $('#stopEdit').onclick = () => setEditing(null);
+    $('#saveAsNew').onclick = () => saveSearch(false);
+  }
+  $('#save').textContent = name ? '💾 Update search' : 'Save search';
+  saveUI();
+}
+async function saveSearch(update) {
+  const suggested = update ? editing : radius ? `${radius.km} km around ${radius.name}` : shape ? 'My drawn area' : areas.map(a => a.name.split(',')[0]).join(' + ') || $('#loc').value || 'My search';
+  const name = prompt(update ? 'Update this saved search (you can rename it):' : 'Name this search:', suggested)?.trim();
   if (!name) return;
-  await api('/api/searches', {method:'POST', body:{name, bounds:bounds(), filters:filters()}});
-  loadSaved(); $('#status').textContent = `Saved “${name}”.`;
-};
+  const body = {name, bounds:bounds(), filters:filters()};
+  if (update) body.replace = editing;
+  await api('/api/searches', {method:'POST', body});
+  loadSaved(); setEditing(null);
+  $('#status').textContent = update ? `Updated “${name}”.` : `Saved “${name}”.`;
+}
+$('#save').onclick = () => saveSearch(!!editing);
 
 // ---------- tabs
 function showTab(name) {
@@ -737,7 +767,7 @@ function saveUI() {
   saveTimer = setTimeout(() => {
     const c = map.getCenter();
     api('/api/settings', {method:'POST', body:{ui:{filters:filters(), sort:$('#sort').value, tab:currentTab,
-      map:{lat:c.lat, lng:c.lng, zoom:map.getZoom()}, lastSearch}}}).catch(() => {});
+      map:{lat:c.lat, lng:c.lng, zoom:map.getZoom()}, lastSearch, editing}}}).catch(() => {});
   }, 400);
 }
 $('#f').addEventListener('input', saveUI);
@@ -751,7 +781,7 @@ map.on('moveend', saveUI);
   const ui = s.ui;
   // A refresh puts you back exactly where you were; opening the app fresh starts at your default view.
   const isReload = performance.getEntriesByType('navigation')[0]?.type === 'reload';
-  if (ui) { setFilters(ui.filters || {}); $('#sort').value = ui.sort || 'listed'; }
+  if (ui) { setFilters(ui.filters || {}); $('#sort').value = ui.sort || 'listed'; if (ui.editing) setEditing(ui.editing); }
   if (s.home && (!isReload || !ui?.map)) {
     map.setView([s.home.lat, s.home.lng], s.home.zoom);
     if (s.home.radius && !isReload) { radius = {...s.home.radius}; renderChips(); }

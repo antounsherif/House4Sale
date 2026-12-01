@@ -20,6 +20,7 @@ This opens http://localhost:8765. You only need Python 3; there's nothing to ins
 4. Click a home's card to open its listing on homes.co.nz (photos, details, agent contact). **📍 Map** shows it on the map instead.
 5. Rate homes **👎 Not interested / Potential / Good / ★ Excellent** and add notes. Click a rating again to clear it. Not-interested homes are hidden from results and alerts. Everything you rated is collected in the **My ratings** tab.
 6. **Save search** keeps the current area and filters so you can run them again with one click.
+   To change a saved search, click it in **Saved searches**. It opens in the Search tab with its results and a purple "Editing" bar. Change the area or filters, then press **💾 Update search** (you can rename it too). **Save as new** keeps the original and saves a copy instead; **Done** stops editing without changing anything.
 
 ## Get notified of new listings
 

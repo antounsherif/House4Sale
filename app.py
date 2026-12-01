@@ -629,9 +629,19 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/searches":
             b = self._body()
             with _lock:
-                searches = [s for s in load_json(SEARCHES_FILE, []) if s["name"] != b["name"]]
-                searches.append({"name": b["name"], "bounds": b["bounds"], "filters": b["filters"],
-                                 "created": time.time()})
+                # "replace" = the name of a saved search being edited: overwrite it in place
+                # (it may have been renamed). Otherwise a same-named search is replaced.
+                old = b.get("replace") or b["name"]
+                searches = load_json(SEARCHES_FILE, [])
+                prev = next((s for s in searches if s["name"] == old), None)
+                entry = {**(prev or {}), "name": b["name"], "bounds": b["bounds"], "filters": b["filters"]}
+                entry.setdefault("created", time.time())
+                if prev:
+                    entry["edited"] = time.time()
+                searches = [entry if s is prev else s for s in searches
+                            if s is prev or s["name"] != b["name"]]
+                if not prev:
+                    searches.append(entry)
                 save_json(SEARCHES_FILE, searches)
             self._json(searches)
         elif u.path == "/api/notify-test":
