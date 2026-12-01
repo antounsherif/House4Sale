@@ -75,8 +75,12 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 .pin.lookup{background:#7c3aed;color:#fff;border-color:#7c3aed}
 .chip select{width:auto;padding:0 2px;border:0;border-radius:4px;font:inherit;font-weight:600;background:rgba(255,255,255,.25);color:inherit}
 .chip select option{color:#000}
-.circlebtn{position:absolute;z-index:500;top:10px;left:56px}
+.drawbtns{position:absolute;z-index:500;top:10px;left:56px;display:flex;gap:6px}
 .circlebtn.on{background:#7c3aed}
+.hwrap{width:20px;height:20px;display:flex;align-items:center;justify-content:center}
+.handle.v{cursor:move}
+.handle.first{background:#7c3aed;cursor:pointer}
+.handle.mid{width:9px;height:9px;border-width:2px;opacity:.8;cursor:copy}
 .leaflet-container.drawing{cursor:crosshair}
 .handle{width:14px;height:14px;border-radius:50%;background:#fff;border:3px solid #7c3aed;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:ew-resize}
 .handle.c{cursor:move}
@@ -135,7 +139,8 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
   form.collapsed + .note{display:none}
   .btns .btn{flex:1;padding:11px 12px}
   .mapbtn{left:auto;right:10px;transform:none;top:calc(10px + env(safe-area-inset-top));font-size:13px;padding:8px 10px}
-  .circlebtn{left:52px;top:calc(10px + env(safe-area-inset-top));font-size:13px;padding:8px 10px}
+  .drawbtns{left:52px;top:calc(10px + env(safe-area-inset-top))}
+  .circlebtn{font-size:13px;padding:8px 10px}
   .homebtn{bottom:18px;left:8px;font-size:11px;padding:5px 8px}
   .card{grid-template-columns:104px 1fr}
   .card img{width:104px}
@@ -241,7 +246,10 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 <div class="maparea">
   <div id="map"></div>
   <button class="btn mapbtn" id="mapSearch">Search this area</button>
-  <button class="btn circlebtn" id="drawCircle" title="Click the map to place a circle; drag its edge to resize">◎ Draw a circle</button>
+  <div class="drawbtns">
+    <button class="btn circlebtn" id="drawCircle" title="Click the map to place a circle; drag its edge to resize">◎ Draw a circle</button>
+    <button class="btn circlebtn" id="drawShape" title="Click around the area you want, then click the first corner (or this button) to finish">✏️ Draw an area</button>
+  </div>
   <button class="btn ghost homebtn" id="setHome" title="Open the app here next time (also remembers picked suburbs)">📍 Make this my default view</button>
 </div>
 </div>
@@ -276,10 +284,11 @@ function bounds() { const b = map.getBounds();
 let areas = [];  // suburbs/towns the search is limited to
 let radius = null;  // {lat, lng, km, name}: a circle the search is limited to (instead of suburbs)
 const KMS = [0.5, 1, 2, 3, 5, 10, 20];
+let shape = null;  // {points:[[lat,lng],...], name}: a drawn area the search is limited to
 function filters() {
   const f = {}; const fd = new FormData($('#f'));
   for (const [k,v] of fd) if (v !== '') f[k] = v === 'on' ? true : v;
-  if (radius) f.radius = radius; else if (areas.length) f.areas = areas;
+  if (radius) f.radius = radius; else if (shape) f.shape = shape; else if (areas.length) f.areas = areas;
   return f;
 }
 function renderChips() {
@@ -288,6 +297,10 @@ function renderChips() {
     $('#km').onchange = e => { radius.km = +e.target.value; renderChips(); };
     $('#chips button').onclick = () => { radius = null; renderChips(); };
     $('#go').textContent = `Search within ${radius.km} km`;
+  } else if (shape) {
+    $('#chips').innerHTML = `Only inside: <span class="chip">✏️ ${esc(shape.name)} · ${areaText(shape.points)}<button type="button" title="Remove area">×</button></span>`;
+    $('#chips button').onclick = () => { shape = null; renderChips(); };
+    $('#go').textContent = 'Search drawn area';
   } else {
     $('#chips').innerHTML = areas.length
       ? 'Only in: ' + areas.map((a,i) => `<span class="chip">${esc(a.name.split(',')[0])}<button type="button" data-i="${i}" title="Remove">×</button></span>`).join('')
@@ -295,7 +308,7 @@ function renderChips() {
     $('#chips').querySelectorAll('button').forEach(b => b.onclick = () => { areas.splice(b.dataset.i, 1); renderChips(); });
     $('#go').textContent = areas.length ? `Search ${areas.length === 1 ? areas[0].name.split(',')[0] : areas.length + ' areas'}` : 'Search this map area';
   }
-  drawRadius();
+  drawRadius(); drawShape();
   saveUI();
 }
 
@@ -316,22 +329,96 @@ function drawRadius() {
 }
 function setRadius(lat, lng, name) {
   radius = {lat, lng, km: radius?.km || 2, name};
-  areas = []; renderChips();
+  areas = []; shape = null; renderChips();
   map.fitBounds(L.latLng(lat, lng).toBounds(radius.km * 2700), {maxZoom: 16});
 }
+const short = () => matchMedia('(max-width: 820px)').matches;
+const CIRCLE_LABEL = () => short() ? '◎ Circle' : '◎ Draw a circle';
+const SHAPE_LABEL = () => short() ? '✏️ Area' : '✏️ Draw an area';
+$('#drawCircle').textContent = CIRCLE_LABEL(); $('#drawShape').textContent = SHAPE_LABEL();
 $('#drawCircle').onclick = () => {
+  if (sketch) stopSketch();
   drawing = !drawing;
   $('#drawCircle').classList.toggle('on', drawing);
-  $('#drawCircle').textContent = drawing ? 'Click the map for the centre…' : '◎ Draw a circle';
+  $('#drawCircle').textContent = drawing ? (short() ? 'Tap the centre…' : 'Click the map for the centre…') : CIRCLE_LABEL();
   map.getContainer().classList.toggle('drawing', drawing);
 };
 map.on('click', e => {
+  if (sketch) { sketch.push([+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)]); sketchLabel(); drawShape(); return; }
   if (!drawing) return;
   $('#drawCircle').click();  // leave drawing mode
   setRadius(e.latlng.lat, e.latlng.lng, 'map point');
 });
+// ---------- drawn area: click corners, click the first one to close; drag corners (or the small midpoints to add one)
+const shapeLayer = L.layerGroup().addTo(map);
+let sketch = null;  // corners while drawing
+const handleIcon = cls => L.divIcon({className:'', html:`<div class="hwrap"><div class="${cls}"></div></div>`, iconSize:[20,20], iconAnchor:[10,10]});
+function areaText(pts) {
+  // shoelace formula on a local flat projection: plenty accurate at suburb scale
+  const lat0 = pts.reduce((a, p) => a + p[0], 0) / pts.length * Math.PI / 180;
+  const xy = pts.map(p => [p[1] * 111.32 * Math.cos(lat0), p[0] * 110.57]);
+  let a = 0; xy.forEach((p, i) => { const q = xy[(i + 1) % xy.length]; a += p[0] * q[1] - q[0] * p[1]; });
+  a = Math.abs(a) / 2;
+  return a < 10 ? a.toFixed(1) + ' km²' : Math.round(a) + ' km²';
+}
+function sketchLabel() {
+  const n = sketch.length;
+  $('#drawShape').textContent = n < 3 ? (short() ? `Tap corners… (${n})` : `Click the map to add corners… (${n})`) : (short() ? `✓ Finish (${n})` : `✓ Finish area (${n} corners)`);
+}
+function stopSketch() {
+  sketch = null; map.doubleClickZoom.enable();
+  map.getContainer().classList.remove('drawing');
+  $('#drawShape').classList.remove('on'); $('#drawShape').textContent = SHAPE_LABEL();
+  drawShape();
+}
+function finishSketch() {
+  const points = sketch; stopSketch();
+  shape = {points, name: 'drawn area'}; radius = null; areas = []; renderChips();
+}
+$('#drawShape').onclick = () => {
+  if (sketch) { sketch.length >= 3 ? finishSketch() : stopSketch(); return; }
+  if (drawing) $('#drawCircle').click();
+  sketch = []; map.doubleClickZoom.disable();
+  map.getContainer().classList.add('drawing'); $('#drawShape').classList.add('on');
+  sketchLabel(); drawShape();
+};
+document.addEventListener('keydown', e => {
+  if (!sketch) return;
+  if (e.key === 'Escape') stopSketch();
+  else if (e.key === 'Enter' && sketch.length >= 3) finishSketch();
+  else if (e.key === 'Backspace' && sketch.length && !e.target.closest('input,textarea')) { sketch.pop(); sketchLabel(); drawShape(); }
+});
+function drawShape() {
+  shapeLayer.clearLayers();
+  if (sketch) {
+    if (sketch.length > 1) L.polyline(sketch, {color:'#7c3aed', weight:2, dashArray:'6 6', interactive:false}).addTo(shapeLayer);
+    sketch.forEach((p, i) => {
+      const first = i === 0 && sketch.length >= 3;
+      const m = L.marker(p, {icon: handleIcon(first ? 'handle first' : 'handle'), title: first ? 'Click to finish the area' : ''}).addTo(shapeLayer);
+      if (i === 0) m.on('click', () => { if (sketch.length >= 3) finishSketch(); });
+    });
+    return;
+  }
+  if (!shape) return;
+  const pts = shape.points.map(p => [...p]);
+  const poly = L.polygon(pts, {color:'#7c3aed', weight:2, fillOpacity:.06, interactive:false}).addTo(shapeLayer);
+  const commit = () => { shape = {...shape, points: pts.map(p => [+p[0].toFixed(6), +p[1].toFixed(6)])}; renderChips(); };
+  pts.forEach((p, i) => {
+    const m = L.marker(p, {draggable:true, icon: handleIcon('handle v'), title:'Drag to move this corner; right-click (or long-press) to remove it'}).addTo(shapeLayer);
+    m.on('drag', e => { pts[i] = [e.latlng.lat, e.latlng.lng]; poly.setLatLngs(pts); });
+    m.on('dragend', commit);
+    m.on('contextmenu', () => { if (pts.length > 3) { pts.splice(i, 1); commit(); } });
+  });
+  pts.forEach((p, i) => {
+    const q = pts[(i + 1) % pts.length];
+    const m = L.marker([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], {draggable:true, icon: handleIcon('handle mid'), title:'Drag to add a corner'}).addTo(shapeLayer);
+    let added = false;
+    m.on('drag', e => { const ll = [e.latlng.lat, e.latlng.lng]; if (!added) { pts.splice(i + 1, 0, ll); added = true; } else pts[i + 1] = ll; poly.setLatLngs(pts); });
+    m.on('dragend', commit);
+  });
+}
 function setFilters(f) {
-  areas = f.areas ? [...f.areas] : []; radius = f.radius ? {...f.radius} : null; renderChips();
+  areas = f.areas ? [...f.areas] : []; radius = f.radius ? {...f.radius} : null; shape = f.shape ? {...f.shape} : null; renderChips();
   for (const el of $('#f').elements) {
     if (!el.name) continue;
     if (el.type === 'checkbox') el.checked = !!f[el.name]; else el.value = f[el.name] ?? '';
@@ -354,7 +441,7 @@ $('#loc').addEventListener('input', e => {
         map.setView([r.lat, r.lng], r.type === 2 ? 14 : r.type === 1 ? 12 : 16);
         if (isArea(r)) {
           const a = r.type === 1 ? {kind:'city', id:r.city_id} : {kind:'suburb', id:r.suburb_id};
-          radius = null;
+          radius = null; shape = null;
           if (!areas.some(x => x.kind === a.kind && x.id === a.id)) areas.push({...a, name:r.title, lat:r.lat, lng:r.lng});
           renderChips(); $('#loc').value = '';
         } else if (r.type === 4) { $('#loc').value = ''; lookupAddress(r); }
@@ -403,7 +490,7 @@ function renderLookup() {
 const phone = matchMedia('(max-width: 820px)');
 function setFiltersOpen(open) {
   $('#f').classList.toggle('collapsed', !open);
-  const f = filters(); delete f.areas; delete f.radius;
+  const f = filters(); delete f.areas; delete f.radius; delete f.shape;
   const summary = Object.keys(f).length ? describe(f) : 'none set';
   $('#filtersToggle').innerHTML = `<span>Filters: ${summary}</span><span>${open ? '▴' : '▾'}</span>`;
 }
@@ -415,7 +502,7 @@ async function runSearch(useMap, area) {
   $('#status').textContent = 'Searching homes.co.nz… (large areas with few filters can take ~20s)';
   $('#list').innerHTML = '';
   try {
-    const f = filters(); if (useMap === true) { delete f.areas; delete f.radius; }
+    const f = filters(); if (useMap === true) { delete f.areas; delete f.radius; delete f.shape; }
     // Remember the exact area searched: on reload the window may be a different size.
     const b = area || bounds();
     lastSearch = {useMap: useMap === true, bounds: b}; saveUI();
@@ -429,6 +516,7 @@ async function runSearch(useMap, area) {
     if (phone.matches) { setFiltersOpen(false); $('.status').scrollIntoView({block:'start'}); }
     const pts = results.filter(l => l.lat != null).map(l => [l.lat, l.lng]);
     if (f.radius) map.fitBounds(L.latLng(f.radius.lat, f.radius.lng).toBounds(f.radius.km * 2700));
+    else if (f.shape) map.fitBounds(f.shape.points, {padding:[30,30]});
     else if (f.areas && pts.length) map.fitBounds(pts, {padding:[30,30], maxZoom:15});
     $('#sort').querySelector('[value=near]').hidden = !f.radius;
     if (!f.radius && $('#sort').value === 'near') $('#sort').value = 'listed';
@@ -571,7 +659,7 @@ async function loadSaved() {
   $('#savedList').querySelectorAll('.row').forEach(r => {
     const x = s[r.dataset.i];
     r.querySelector('[data-act=run]').onclick = () => {
-      setFilters(x.filters); if (!x.filters.areas && !x.filters.radius) map.fitBounds([[x.bounds.s, x.bounds.w],[x.bounds.n, x.bounds.e]]);
+      setFilters(x.filters); if (!x.filters.areas && !x.filters.radius && !x.filters.shape) map.fitBounds([[x.bounds.s, x.bounds.w],[x.bounds.n, x.bounds.e]]);
       showTab('search'); setTimeout(runSearch, 300);
     };
     r.querySelector('[data-act=del]').onclick = async () => {
@@ -583,6 +671,7 @@ async function loadSaved() {
 function describe(f) {
   const p = [];
   if (f.radius) p.push(`within ${f.radius.km} km of ${f.radius.name}`);
+  else if (f.shape) p.push(`inside a ${areaText(f.shape.points)} drawn area`);
   else if (f.areas?.length) p.push(f.areas.map(a => a.name.split(',')[0]).join(' + '));
   if (f.beds_min || f.beds_max) p.push(`${f.beds_min||'any'}–${f.beds_max||'any'} bed`);
   if (f.baths_min) p.push(`${f.baths_min}+ bath`);
@@ -593,7 +682,7 @@ function describe(f) {
   return esc(p.join(', ') || 'any');
 }
 $('#save').onclick = async () => {
-  const name = prompt('Name this search:', radius ? `${radius.km} km around ${radius.name}` : areas.map(a => a.name.split(',')[0]).join(' + ') || $('#loc').value || 'My search');
+  const name = prompt('Name this search:', radius ? `${radius.km} km around ${radius.name}` : shape ? 'My drawn area' : areas.map(a => a.name.split(',')[0]).join(' + ') || $('#loc').value || 'My search');
   if (!name) return;
   await api('/api/searches', {method:'POST', body:{name, bounds:bounds(), filters:filters()}});
   loadSaved(); $('#status').textContent = `Saved “${name}”.`;
@@ -610,7 +699,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showTab
 // ---------- default view (stored server-side so every browser opens in the same place)
 $('#setHome').onclick = async () => {
   const c = map.getCenter();
-  await api('/api/settings', {method:'POST', body:{home:{lat:c.lat, lng:c.lng, zoom:map.getZoom(), areas, radius}}});
+  await api('/api/settings', {method:'POST', body:{home:{lat:c.lat, lng:c.lng, zoom:map.getZoom(), areas, radius, shape}}});
   const old = $('#setHome').textContent; $('#setHome').textContent = '✓ Saved as default view';
   setTimeout(() => $('#setHome').textContent = old, 1800);
 };
@@ -659,6 +748,7 @@ map.on('moveend', saveUI);
   if (s.home && (!isReload || !ui?.map)) {
     map.setView([s.home.lat, s.home.lng], s.home.zoom);
     if (s.home.radius && !isReload) { radius = {...s.home.radius}; renderChips(); }
+    else if (s.home.shape && !isReload) { shape = {...s.home.shape}; renderChips(); }
     else if (s.home.areas?.length && !isReload) { areas = [...s.home.areas]; renderChips(); }
   } else if (ui?.map) map.setView([ui.map.lat, ui.map.lng], ui.map.zoom);
   if (ui?.tab) showTab(ui.tab);

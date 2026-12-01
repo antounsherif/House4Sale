@@ -379,6 +379,19 @@ def radius_bounds(r):
     return {"n": r["lat"] + dlat, "s": r["lat"] - dlat, "e": r["lng"] + dlng, "w": r["lng"] - dlng}
 
 
+def in_polygon(lat, lng, pts):
+    """Ray casting: is (lat, lng) inside the polygon of [lat, lng] corners?"""
+    inside = False
+    j = len(pts) - 1
+    for i in range(len(pts)):
+        yi, xi = pts[i]
+        yj, xj = pts[j]
+        if (yi > lat) != (yj > lat) and lng < (xj - xi) * (lat - yi) / (yj - yi) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
 def search(bounds, filters, mark_seen=True):
     areas = filters.get("areas") or []
     radius = filters.get("radius")
@@ -394,6 +407,15 @@ def search(bounds, filters, mark_seen=True):
             if d <= r["km"]:
                 inside.append({**l, "distance_km": round(d, 2)})
         raw["listings"] = inside
+    elif filters.get("shape"):
+        # Fetch the box around the drawn area, then keep what's inside it.
+        pts = [(float(a), float(b)) for a, b in filters["shape"]["points"]]
+        if len(pts) < 3:
+            raise ValueError("A drawn area needs at least 3 corners")
+        lats, lngs = [a for a, _ in pts], [b for _, b in pts]
+        raw = dict(fetch_listings({"n": max(lats), "s": min(lats), "e": max(lngs), "w": min(lngs)}, filters))
+        raw["listings"] = [l for l in raw["listings"]
+                           if l["lat"] is not None and in_polygon(l["lat"], l["lng"], pts)]
     elif areas:
         raw = {"listings": [], "total": 0, "truncated": False}
         ids = set()
