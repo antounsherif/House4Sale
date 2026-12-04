@@ -142,6 +142,11 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 .rpin b{margin-left:-4px;background:var(--rc);color:#fff;font-size:11px;padding:1px 6px 1px 7px;border-radius:0 9px 9px 0;border:2px solid #fff;border-left:0;white-space:nowrap}
 .rpin.hl svg path{fill:#111}
 .rpin.potential{--rc:#ca8a04} .rpin.good{--rc:#0891b2} .rpin.excellent{--rc:#16a34a}
+.rpin.sold, .rpin.off_market{--rc:#6b7280;opacity:.8} .rpin.sold b{background:#dc2626}
+.card.is-sold > img, .card.is-gone > img{filter:grayscale(1);opacity:.6}
+.card .soldtag{position:absolute;top:8px;left:-4px;background:#dc2626;color:#fff;font-weight:800;font-size:11px;letter-spacing:.06em;padding:3px 8px;border-radius:0 4px 4px 0;box-shadow:0 1px 3px rgba(0,0,0,.35);transform:rotate(-4deg)}
+.card .soldtag.gone{background:#6b7280}
+.card{position:relative}
 .filtertoggle{display:none}
 @media (max-width:820px){
   /* Phone: map on top, panel below with its own scrolling; everything fits the screen. */
@@ -589,8 +594,12 @@ function sorted(list) {
 function cardHTML(l) {
   const isNew = ageDays(l.listed) != null && ageDays(l.listed) <= 7;
   const r = ratings[l.id] || {};
-  return `<div class="card ${r.rating ? 'r-' + r.rating : ''}" data-id="${esc(l.id)}" title="Open on homes.co.nz">
-    <img loading="lazy" src="${esc(l.image||'')}" alt="" onerror="this.style.visibility='hidden'">
+  const mk = r.market || {};
+  const sold = mk.status === 'sold', gone = mk.status === 'off_market' || mk.status === 'rent';
+  const tag = sold ? `<div class="soldtag" title="${esc(mk.text)}">SOLD${mk.sold_short ? ' ' + esc(mk.sold_short) : ''}</div>`
+    : gone ? `<div class="soldtag gone" title="${esc(mk.text)}">OFF MARKET</div>` : '';
+  return `<div class="card ${r.rating ? 'r-' + r.rating : ''} ${sold ? 'is-sold' : gone ? 'is-gone' : ''}" data-id="${esc(l.id)}" title="Open on homes.co.nz">
+    ${tag}<img loading="lazy" src="${esc(l.image||'')}" alt="" onerror="this.style.visibility='hidden'">
     <div class="body">
       <div class="addr" title="${esc(l.address)}">${esc(l.address)}</div>
       <div class="hl-text">${esc(l.headline)}</div>
@@ -604,9 +613,10 @@ function cardHTML(l) {
       <div class="meta">
         ${isNew ? '<span class="badge new">New</span>' : ''}
         ${l.unseen ? '<span class="badge unseen">Unseen</span>' : ''}
-        ${l.sold_reason ? `<span class="badge sold" title="${esc(l.sold_reason)}">Likely sold</span>` : ''}
-        ${l.status_text ? `<span class="badge status ${esc(l.status)}">${esc(l.status_text)}</span>` : ''}
-        ${l.listed ? `<span>Listed ${ago(l.listed)}${l.agency ? ' · ' + esc(l.agency) : ''}</span>` : ''}
+        ${l.sold_reason || (mk.status === 'for_sale' && mk.likely) ? `<span class="badge sold" title="${esc(l.sold_reason || mk.likely)}">Likely sold</span>` : ''}
+        ${mk.status && mk.status !== 'for_sale' ? `<span class="badge status" title="Checked ${esc(ago(new Date(mk.checked * 1000).toISOString()))}">${esc(mk.text)}</span>` : ''}
+        ${l.status_text && !mk.status ? `<span class="badge status ${esc(l.status)}">${esc(l.status_text)}</span>` : ''}
+        ${l.listed && !(sold || gone) ? `<span>Listed ${ago(l.listed)}${l.agency ? ' · ' + esc(l.agency) : ''}</span>` : ''}
         ${l.lat != null ? '<button class="locate" title="Show on map">📍 Map</button>' : ''}
       </div>
       <div class="rate">${RATINGS.map(([k, label]) => `<button data-r="${k}" class="${r.rating === k ? 'on' : ''}">${label}</button>`).join('')}</div>
@@ -658,12 +668,16 @@ function drawRated() {
   for (const [id, r] of Object.entries(ratings)) {
     const l = r.listing;
     if (!KEEP[r.rating] || !l || l.lat == null) continue;
-    const label = KEEP[r.rating] + (l.estimate ? ' · $' + l.estimate : '');
-    const html = `<div class="rpin ${r.rating}" title="${esc(l.address)}">
+    const mk = r.market || {};
+    const st = mk.status === 'sold' ? 'sold' : (mk.status === 'off_market' || mk.status === 'rent') ? 'off_market' : r.rating;
+    const label = st === 'sold' ? 'SOLD · ' + (mk.sold_short || 'price TBC')
+      : st === 'off_market' ? 'Off market'
+      : KEEP[r.rating] + (l.estimate ? ' · $' + l.estimate : '');
+    const html = `<div class="rpin ${st}" title="${esc(l.address)}">
       <svg viewBox="0 0 30 40"><path d="M15 1C7.3 1 1 7.1 1 14.7 1 25 15 39 15 39s14-14 14-24.3C29 7.1 22.7 1 15 1z" fill="var(--rc)" stroke="#fff" stroke-width="2"/>
       <path d="M15 7.5l2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5-3.6-3.5 5-.7z" fill="#fff"/></svg><b>${esc(label)}</b></div>`;
-    const m = L.marker([l.lat, l.lng], {icon: L.divIcon({className:'', html, iconSize:null}), zIndexOffset: 2000})
-      .bindPopup(`<b>${esc(l.address)}</b><br>Your rating: <b>${KEEP[r.rating]}</b>${r.note ? `<br>📝 ${esc(r.note)}` : ''}<br>${esc(l.display_price || l.status_text || '')}<br>${l.beds??'?'} bed · ${l.baths??'?'} bath · land ${fmtArea(l.land_area)}<br><a href="${esc(l.url)}" target="_blank" rel="noopener">View on homes.co.nz ↗</a>`)
+    const m = L.marker([l.lat, l.lng], {icon: L.divIcon({className:'', html, iconSize:null}), zIndexOffset: st === r.rating ? 2000 : 1500})
+      .bindPopup(`<b>${esc(l.address)}</b>${mk.status && mk.status !== 'for_sale' ? `<br><b style="color:#dc2626">${esc(mk.text)}</b>` : ''}<br>Your rating: <b>${KEEP[r.rating]}</b>${r.note ? `<br>📝 ${esc(r.note)}` : ''}<br>${esc(l.display_price || l.status_text || '')}<br>${l.beds??'?'} bed · ${l.baths??'?'} bath · land ${fmtArea(l.land_area)}<br><a href="${esc(mk.url || l.url)}" target="_blank" rel="noopener">View on homes.co.nz ↗</a>`)
       .addTo(ratedLayer);
     m.on('click', () => { const c = document.querySelector(`#list .card[data-id="${CSS.escape(id)}"]`);
       if (c) { c.scrollIntoView({behavior:'smooth', block:'center'}); c.classList.add('hl'); setTimeout(()=>c.classList.remove('hl'), 1500); } });
@@ -672,7 +686,14 @@ function drawRated() {
 }
 
 // ---------- ratings (stored in data/ratings.json, with a snapshot of the listing)
-async function loadRatings() { ratings = await api('/api/ratings'); renderRatings(); drawRated(); }
+async function loadRatings() {
+  ratings = await api('/api/ratings'); renderRatings(); drawRated();
+  // Re-check rated homes on homes.co.nz in the background (sold? price out yet?); at most hourly per home.
+  api('/api/ratings/refresh', {method:'POST', body:{}}).then(r => {
+    if (JSON.stringify(r) === JSON.stringify(ratings)) return;
+    ratings = r; renderRatings(); drawRated(); render();
+  }).catch(() => {});
+}
 async function rate(l, change) {
   const {sold_reason, unseen, first_seen, ...listing} = l;
   ratings = await api('/api/ratings', {method:'POST', body:{listing, ...change}});
@@ -686,7 +707,8 @@ function renderRatings() {
   let html = '';
   const shown = [];
   for (const [k, title] of groups) {
-    const g = all.filter(r => (r.rating || null) === k).sort((a,b) => b.updated - a.updated).map(r => r.listing);
+    const done = r => ['sold','off_market','rent'].includes(r.market?.status) ? 1 : 0;
+    const g = all.filter(r => (r.rating || null) === k).sort((a,b) => done(a) - done(b) || b.updated - a.updated).map(r => r.listing);
     if (!g.length) continue;
     html += `<div class="group">${title} · ${g.length}</div>` + g.map(cardHTML).join('');
     shown.push(...g);

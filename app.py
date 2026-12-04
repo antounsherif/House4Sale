@@ -143,6 +143,7 @@ def lookup_address(lat, lng, property_id=None, title=""):
     else:
         l["status_text"] = "Not currently for sale"
         l["display_price"] = ""
+    l["status_date"] = when
     if state != 0:
         l["listed"] = None
     l["exact"] = score(card)[:2] != (1, 1)
@@ -549,6 +550,91 @@ def check_saved_searches():
     print(f"\nDone. {total_new} new listing(s).")
 
 
+WATCHED = ("potential", "good", "excellent")
+
+
+def short_money(v):
+    if not v:
+        return ""
+    return f"${v / 1e6:.2f}".rstrip("0").rstrip(".") + "M" if v >= 1e6 else f"${round(v / 1e3)}K"
+
+
+def refresh_rated(min_age=2 * 3600):
+    """Re-check homes you rated Potential/Good/Excellent on homes.co.nz: still for sale, sold
+    (and for how much, once the price is public), or off the market. The result is stored on
+    the rating as "market"; a phone alert goes out when one sells and again when its price shows up."""
+    now = time.time()
+    with _lock:
+        todo = {k: v for k, v in load_ratings().items()
+                if v.get("rating") in WATCHED and (v.get("listing") or {}).get("lat") is not None}
+    changed = False
+    for lid, v in todo.items():
+        m = dict(v.get("market") or {})
+        if m.get("status") == "sold" and m.get("sold_price"):
+            continue  # final: sold and the price is known
+        if now - m.get("checked", 0) < min_age:
+            continue
+        l = v["listing"]
+        try:
+            x = lookup_address(l["lat"], l["lng"], title=l.get("address") or "")
+        except Exception as e:
+            print("Status check failed for", l.get("address"), e)
+            continue
+        m["checked"] = now
+        if x and x["exact"]:
+            sold = x["status"] == "sold"
+            m.update({
+                "status": x["status"],
+                "text": x["status_text"].replace(" for $TBC", "") + (" · price not public yet" if sold and not x.get("price") else ""),
+                "date": x.get("status_date") if sold else m.get("date") if m.get("status") == "sold" else None,
+                "sold_price": x["display_price"] if sold and x.get("price") else "",
+                "sold_short": short_money(x.get("price")) if sold else "",
+                "likely": x.get("sold_reason") if x["status"] == "for_sale" else None,
+                "url": x.get("url") or m.get("url"),
+            })
+            # phone alerts: once when it sells, once when the price becomes public
+            sent = set(m.get("notified") or [])
+            name = (l.get("address") or "").split(",")[0]
+            label = WATCHED_LABELS.get(v["rating"], "")
+            when = ""
+            if m["date"]:
+                try:
+                    when = datetime.fromisoformat(m["date"].replace("Z", "+00:00")).strftime("%-d %b")
+                except ValueError:
+                    pass
+            if sold and "sold" not in sent:
+                msg = (f"Sold {when} for {m['sold_price']}." if m["sold_price"]
+                       else f"Sold {when}. The price isn't public yet; you'll get another alert when it is.")
+                if not m["sold_price"] or "price" not in sent:
+                    _safe_push(f"🏷️ Sold · {name}", msg + f" You rated it {label}.", m["url"], l.get("suburb"), l.get("image"))
+                sent.add("sold")
+                if m["sold_price"]:
+                    sent.add("price")
+            elif sold and m["sold_price"] and "price" not in sent:
+                _safe_push(f"🏷️ Sold price · {name}", f"Sold {when} for {m['sold_price']}. You rated it {label}.",
+                           m["url"], l.get("suburb"), l.get("image"))
+                sent.add("price")
+            m["notified"] = sorted(sent)
+        with _lock:
+            ratings = load_ratings()
+            if lid in ratings:
+                ratings[lid]["market"] = m
+                save_json(RATINGS_FILE, ratings)
+                changed = True
+        time.sleep(0.3)  # be polite
+    return changed
+
+
+WATCHED_LABELS = {"potential": "Potential", "good": "Good", "excellent": "Excellent"}
+
+
+def _safe_push(*a):
+    try:
+        push(*a)
+    except Exception as e:
+        print("Push notification failed:", e)
+
+
 # ---------------------------------------------------------------- web server
 
 class Handler(BaseHTTPRequestHandler):
@@ -657,6 +743,12 @@ class Handler(BaseHTTPRequestHandler):
                 settings = {**load_json(SETTINGS_FILE, {}), **b}
                 save_json(SETTINGS_FILE, settings)
             self._json(settings)
+        elif u.path == "/api/ratings/refresh":
+            def run():
+                refresh_rated(min_age=3600)
+                with _lock:
+                    self._json(load_ratings())
+            self._wrap(run)
         elif u.path == "/api/ratings":
             # body: {listing, rating: one of RATINGS or null to clear, note?}
             b = self._body()
@@ -671,6 +763,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     ratings[lid] = {"rating": rating if rating in RATINGS else None, "note": note,
                                     "updated": time.time(), "listing": b["listing"]}
+                    if prev.get("market"):
+                        ratings[lid]["market"] = prev["market"]
                 save_json(RATINGS_FILE, ratings)
             self._json(ratings)
         else:
@@ -704,5 +798,6 @@ def serve():
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "check":
         check_saved_searches()
+        refresh_rated()
     else:
         serve()
