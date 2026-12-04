@@ -582,15 +582,34 @@ def refresh_rated(min_age=2 * 3600):
             continue
         m["checked"] = now
         if x and x["exact"]:
-            sold = x["status"] == "sold"
+            status, price, date = x["status"], x.get("price") if x["status"] == "sold" else None, x.get("status_date")
+            m.update({"likely": x.get("sold_reason") if status == "for_sale" else None,
+                      "url": x.get("url") or m.get("url"), "source": "homes.co.nz"})
+            # homes.co.nz often shows "$TBC" for weeks after an auction; realestate.co.nz usually has the
+            # price within a day. Ask it whenever the home has (or may have) sold without a known price.
+            if not price and (status != "for_sale" or m["likely"]):
+                try:
+                    re_sale = realestate_sale(l, m)
+                except Exception as e:
+                    print("realestate.co.nz check failed for", l.get("address"), e)
+                    re_sale = None
+                if re_sale:
+                    status, price, date = "sold", re_sale["price"], re_sale["date"]
+                    m.update({"source": "realestate.co.nz", "source_url": re_sale["url"]})
+            sold = status == "sold"
+            when_my = ""
+            if sold and date:
+                try:
+                    when_my = datetime.fromisoformat(date.replace("Z", "+00:00")).strftime(" %b %Y")
+                except ValueError:
+                    pass
             m.update({
-                "status": x["status"],
-                "text": x["status_text"].replace(" for $TBC", "") + (" · price not public yet" if sold and not x.get("price") else ""),
-                "date": x.get("status_date") if sold else m.get("date") if m.get("status") == "sold" else None,
-                "sold_price": x["display_price"] if sold and x.get("price") else "",
-                "sold_short": short_money(x.get("price")) if sold else "",
-                "likely": x.get("sold_reason") if x["status"] == "for_sale" else None,
-                "url": x.get("url") or m.get("url"),
+                "status": status,
+                "text": (f"Sold{when_my}" + (f" for ${price:,.0f}" if price else " · price not public yet")) if sold
+                        else x["status_text"],
+                "date": date if sold else None,
+                "sold_price": f"${price:,.0f}" if price else "",
+                "sold_short": short_money(price) if price else "",
             })
             # phone alerts: once when it sells, once when the price becomes public
             sent = set(m.get("notified") or [])
@@ -606,13 +625,13 @@ def refresh_rated(min_age=2 * 3600):
                 msg = (f"Sold {when} for {m['sold_price']}." if m["sold_price"]
                        else f"Sold {when}. The price isn't public yet; you'll get another alert when it is.")
                 if not m["sold_price"] or "price" not in sent:
-                    _safe_push(f"🏷️ Sold · {name}", msg + f" You rated it {label}.", m["url"], l.get("suburb"), l.get("image"))
+                    _safe_push(f"🏷️ Sold · {name}", msg + f" You rated it {label}.", m.get("source_url") or m["url"], l.get("suburb"), l.get("image"))
                 sent.add("sold")
                 if m["sold_price"]:
                     sent.add("price")
             elif sold and m["sold_price"] and "price" not in sent:
-                _safe_push(f"🏷️ Sold price · {name}", f"Sold {when} for {m['sold_price']}. You rated it {label}.",
-                           m["url"], l.get("suburb"), l.get("image"))
+                _safe_push(f"🏷️ Sold price · {name}", f"Sold {when} for {m['sold_price']} (from {m.get('source', 'homes.co.nz')}). You rated it {label}.",
+                           m.get("source_url") or m["url"], l.get("suburb"), l.get("image"))
                 sent.add("price")
             m["notified"] = sorted(sent)
         with _lock:
@@ -623,6 +642,41 @@ def refresh_rated(min_age=2 * 3600):
                 changed = True
         time.sleep(0.3)  # be polite
     return changed
+
+
+RE_HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+                            "(KHTML, like Gecko) Chrome/130 Safari/537.36"}
+RE_SALE_RE = re.compile(r'\\?"salesHistory\\?":\[\{\\?"__typename\\?":\\?"Sale\\?",\\?"saleDate\\?":\\?"(\d{4}-\d\d-\d\d)\\?"'
+                        r'.{0,80}?\\?"salePrice\\?":(\d+)')
+
+
+def realestate_sale(l, m):
+    """The latest sale of this home on realestate.co.nz, if it happened after it was listed:
+    {"price", "date", "url"} or None. Unofficial: reads the property page the website shows."""
+    street = (l.get("address") or "").split(",")[0].strip().lower()
+    suburb = (l.get("suburb") or "").strip().lower()
+    if not m.get("re_url"):
+        q = urllib.parse.quote(f"{street} {suburb}".strip())
+        req = urllib.request.Request(f"https://platform.realestate.co.nz/search/v1/properties/smart?q={q}",
+                                     headers={**RE_HEADERS, "Accept": "application/json"})
+        hits = json.loads(urllib.request.urlopen(req, timeout=20).read()).get("data") or []
+        hit = next((h for h in hits if (h.get("street-address") or "").lower() == street
+                    and (not suburb or (h.get("suburb") or "").lower() == suburb)), None)
+        if not hit:
+            return None
+        m["re_url"] = f"https://www.realestate.co.nz/property/{hit['address-slug']}/{hit['short-id']}"
+    req = urllib.request.Request(m["re_url"], headers={**RE_HEADERS, "Accept": "text/html"})
+    page = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
+    found = RE_SALE_RE.search(page)
+    if not found:
+        return None
+    date, price = found.group(1), int(found.group(2))
+    listed = (l.get("listed") or "")[:10]
+    if listed and date < listed:
+        return None  # an older sale, not this one
+    if not listed and days_since(date + "T00:00:00Z") > 180:
+        return None
+    return {"price": price, "date": date, "url": m["re_url"]}
 
 
 WATCHED_LABELS = {"potential": "Potential", "good": "Good", "excellent": "Excellent"}

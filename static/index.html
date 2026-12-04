@@ -596,7 +596,7 @@ function cardHTML(l) {
   const r = ratings[l.id] || {};
   const mk = r.market || {};
   const sold = mk.status === 'sold', gone = mk.status === 'off_market' || mk.status === 'rent';
-  const tag = sold ? `<div class="soldtag" title="${esc(mk.text)}">SOLD${mk.sold_short ? ' ' + esc(mk.sold_short) : ''}</div>`
+  const tag = sold ? `<div class="soldtag" title="${esc(mk.text + (mk.source ? ' · from ' + mk.source : ''))}">SOLD${mk.sold_short ? ' ' + esc(mk.sold_short) : ''}</div>`
     : gone ? `<div class="soldtag gone" title="${esc(mk.text)}">OFF MARKET</div>` : '';
   return `<div class="card ${r.rating ? 'r-' + r.rating : ''} ${sold ? 'is-sold' : gone ? 'is-gone' : ''}" data-id="${esc(l.id)}" title="Open on homes.co.nz">
     ${tag}<img loading="lazy" src="${esc(l.image||'')}" alt="" onerror="this.style.visibility='hidden'">
@@ -677,7 +677,7 @@ function drawRated() {
       <svg viewBox="0 0 30 40"><path d="M15 1C7.3 1 1 7.1 1 14.7 1 25 15 39 15 39s14-14 14-24.3C29 7.1 22.7 1 15 1z" fill="var(--rc)" stroke="#fff" stroke-width="2"/>
       <path d="M15 7.5l2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5-3.6-3.5 5-.7z" fill="#fff"/></svg><b>${esc(label)}</b></div>`;
     const m = L.marker([l.lat, l.lng], {icon: L.divIcon({className:'', html, iconSize:null}), zIndexOffset: st === r.rating ? 2000 : 1500})
-      .bindPopup(`<b>${esc(l.address)}</b>${mk.status && mk.status !== 'for_sale' ? `<br><b style="color:#dc2626">${esc(mk.text)}</b>` : ''}<br>Your rating: <b>${KEEP[r.rating]}</b>${r.note ? `<br>📝 ${esc(r.note)}` : ''}<br>${esc(l.display_price || l.status_text || '')}<br>${l.beds??'?'} bed · ${l.baths??'?'} bath · land ${fmtArea(l.land_area)}<br><a href="${esc(mk.url || l.url)}" target="_blank" rel="noopener">View on homes.co.nz ↗</a>`)
+      .bindPopup(`<b>${esc(l.address)}</b>${mk.status && mk.status !== 'for_sale' ? `<br><b style="color:#dc2626">${esc(mk.text)}</b>` : ''}${mk.source_url ? ` <a href="${esc(mk.source_url)}" target="_blank" rel="noopener">(${esc(mk.source)} ↗)</a>` : ''}<br>Your rating: <b>${KEEP[r.rating]}</b>${r.note ? `<br>📝 ${esc(r.note)}` : ''}<br>${esc(l.display_price || l.status_text || '')}<br>${l.beds??'?'} bed · ${l.baths??'?'} bath · land ${fmtArea(l.land_area)}<br><a href="${esc(mk.url || l.url)}" target="_blank" rel="noopener">View on homes.co.nz ↗</a>`)
       .addTo(ratedLayer);
     m.on('click', () => { const c = document.querySelector(`#list .card[data-id="${CSS.escape(id)}"]`);
       if (c) { c.scrollIntoView({behavior:'smooth', block:'center'}); c.classList.add('hl'); setTimeout(()=>c.classList.remove('hl'), 1500); } });
