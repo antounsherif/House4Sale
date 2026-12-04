@@ -14,15 +14,29 @@
 <meta name="apple-mobile-web-app-title" content="House4Sale">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
 <style>
 :root{
   --bg:#f6f7f9; --panel:#fff; --ink:#1b1f24; --muted:#667085; --line:#e4e7ec;
-  --accent:#0f766e; --accent-ink:#fff; --new:#d97706; --unseen:#2563eb; --star:#eab308;
+  --accent:#0f766e; --accent-ink:#fff; --new:#d97706; --unseen:#2563eb; --star:#eab308; color-scheme:light;
 }
+/* Dark follows the device unless the 🌙/☀️ button picked one (stored per device). */
 @media (prefers-color-scheme: dark){
-  :root{ --bg:#0f1115; --panel:#171a20; --ink:#e7e9ee; --muted:#98a2b3; --line:#2a2f38;
-    --accent:#14b8a6; --accent-ink:#04211e; }
+  :root:not([data-theme=light]){ --bg:#0f1115; --panel:#171a20; --ink:#e7e9ee; --muted:#98a2b3; --line:#2a2f38;
+    --accent:#14b8a6; --accent-ink:#04211e; color-scheme:dark; }
+  :root:not([data-theme=light]) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.9)}
+  :root:not([data-theme=light]) .leaflet-popup-content-wrapper, :root:not([data-theme=light]) .leaflet-popup-tip,
+  :root:not([data-theme=light]) .leaflet-bar a{background:var(--panel);color:var(--ink);border-color:var(--line)}
+  :root:not([data-theme=light]) .leaflet-container{background:#1b1e24}
 }
+:root[data-theme=dark]{ --bg:#0f1115; --panel:#171a20; --ink:#e7e9ee; --muted:#98a2b3; --line:#2a2f38;
+    --accent:#14b8a6; --accent-ink:#04211e; color-scheme:dark; }
+:root[data-theme=dark] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.9)}
+:root[data-theme=dark] .leaflet-popup-content-wrapper, :root[data-theme=dark] .leaflet-popup-tip,
+:root[data-theme=dark] .leaflet-bar a{background:var(--panel);color:var(--ink);border-color:var(--line)}
+:root[data-theme=dark] .leaflet-container{background:#1b1e24}
+.themebtn{float:right;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:999px;width:34px;height:34px;font-size:16px;line-height:1;cursor:pointer;padding:0}
+.themebtn:hover{border-color:var(--accent)}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);
   font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
@@ -164,6 +178,7 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 <div class="app">
 <aside>
   <header>
+    <button type="button" class="themebtn" id="themeBtn"></button>
     <h1><img src="/static/icon.svg" alt="" style="width:26px;height:26px;vertical-align:-6px;margin-right:6px">House4Sale</h1>
     <p>Homes for sale from homes.co.nz. Move the map to pick an area, set filters, then search.</p>
     <div class="tabs">
@@ -266,6 +281,23 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 
 <script>
 const $ = s => document.querySelector(s);
+// ---------- night / light toggle
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => (document.documentElement.dataset.theme || (darkQuery.matches ? 'dark' : 'light')) === 'dark';
+function paintThemeBtn() {
+  const d = isDark();
+  $('#themeBtn').textContent = d ? '☀️' : '🌙';
+  $('#themeBtn').title = d ? 'Switch to light mode' : 'Switch to night mode';
+  document.querySelector('meta[name=theme-color]').content = d ? '#0f1115' : '#0f766e';
+}
+$('#themeBtn').onclick = () => {
+  const t = isDark() ? 'light' : 'dark';
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem('theme', t); } catch {}
+  paintThemeBtn();
+};
+darkQuery.addEventListener('change', paintThemeBtn);
+paintThemeBtn();
 const map = L.map('map', {zoomControl:true}).setView([-36.87, 174.76], 12);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap'}).addTo(map);
 const layer = L.layerGroup().addTo(map);

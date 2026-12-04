@@ -51,6 +51,7 @@ This runs every saved search and prints listings you haven't seen before. On mac
 - Many NZ listings (auction, tender, negotiation) have no asking price. The price filter uses homes.co.nz's own matching. Each card also shows the homes.co.nz estimate and the council CV.
 - Land and floor areas come from council records. Units and apartments often have no land area. Tick "Keep listings with unknown land/floor size" to include them.
 - A search returns at most the newest 3,000 listings in an area. Zoom in or add a "Listed within" filter if the status line says results were cut short.
+- The 🌙/☀️ button (top right of the panel) switches between night and light mode, map included. Until you press it, the app follows your device's setting; after that, each device remembers its own choice.
 - Your filters, chosen suburbs, map position and last search are saved automatically, so a refresh puts you back where you were. Opening the app fresh starts at your default view if you've set one.
 - Saved searches, ratings and notes, settings and seen-history are stored in `data/`.
 
