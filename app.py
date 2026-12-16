@@ -35,6 +35,7 @@ DATA_DIR = os.environ.get("DATA_DIR") or os.path.join(ROOT, "data")
 STATIC_DIR = os.path.join(ROOT, "static")
 SEARCHES_FILE = os.path.join(DATA_DIR, "searches.json")
 SEEN_FILE = os.path.join(DATA_DIR, "seen.json")
+ALERTS_FILE = os.path.join(DATA_DIR, "alerts.json")  # homes you were alerted about, newest first
 SHORTLIST_FILE = os.path.join(DATA_DIR, "shortlist.json")  # legacy; migrated into ratings
 RATINGS_FILE = os.path.join(DATA_DIR, "ratings.json")
 RATINGS = ("not", "potential", "good", "excellent")
@@ -505,6 +506,21 @@ def push(title, message, click=None, subtitle=None, image=None):
     return sent
 
 
+def record_alerts(search_name, listings):
+    """Keep homes you were alerted about, so the app can show them after filters (e.g. "listed
+    within 24 hours") would hide them. Last 60 days, at most 200."""
+    now = time.time()
+    with _lock:
+        alerts = load_json(ALERTS_FILE, [])
+        ids = {a["listing"]["id"] for a in alerts}
+        for l in listings:
+            if l["id"] not in ids:
+                snap = {k: v for k, v in l.items() if k not in ("unseen", "first_seen")}
+                alerts.insert(0, {"time": now, "search": search_name, "listing": snap})
+        alerts = [a for a in alerts if now - a["time"] < 60 * 86400][:200]
+        save_json(ALERTS_FILE, alerts)
+
+
 def check_saved_searches():
     searches = load_json(SEARCHES_FILE, [])
     if not searches:
@@ -523,6 +539,8 @@ def check_saved_searches():
                   f"| {l['display_price']} (est {l['estimate'] or '?'})\n       {l['url']}")
         for l in new:
             seen[l["id"]] = time.time()
+        if new:
+            record_alerts(s["name"], new)
         s["last_checked"] = time.time()
         total_new += len(new)
         if new:
@@ -756,6 +774,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(load_ratings())
         elif u.path == "/api/settings":
             self._json(load_json(SETTINGS_FILE, {}))
+        elif u.path == "/api/alerts":
+            self._json(load_json(ALERTS_FILE, []))
         else:
             self.send_error(404)
 

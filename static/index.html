@@ -128,6 +128,7 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 .editing[hidden]{display:none}
 .editing button{background:none;border:1px solid var(--line);border-radius:6px;color:var(--ink);font:inherit;font-size:12px;padding:3px 8px;cursor:pointer}
 .saved small{color:var(--muted)}
+.alertwhen{font-size:12px;color:var(--muted);margin:6px 2px -4px}
 #map{height:100%}
 .maparea{position:relative}
 .mapbtn{position:absolute;z-index:500;top:12px;left:50%;transform:translateX(-50%);box-shadow:0 4px 14px rgba(0,0,0,.25)}
@@ -255,6 +256,10 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
 
   <div class="scroll" id="tab-saved" hidden>
     <div class="saved" id="savedList"></div>
+    <div id="alertsBox" hidden>
+      <div class="group" style="padding:0 16px">Recent alerts <small style="font-weight:400">(homes your saved searches told you about)</small></div>
+      <div class="list" id="alertsList"></div>
+    </div>
     <div class="notify">
       <b>Phone notifications for new listings</b>
       <span>Saved searches are checked every 2 hours (7am–9pm) and new homes are sent to your phone through whichever channels are filled in. Leave a box empty to turn that channel off.</span>
@@ -697,7 +702,7 @@ async function loadRatings() {
 async function rate(l, change) {
   const {sold_reason, unseen, first_seen, ...listing} = l;
   ratings = await api('/api/ratings', {method:'POST', body:{listing, ...change}});
-  render(); renderRatings(); if (lookup && !lookup.loading && !lookup.missing) renderLookup();
+  render(); renderRatings(); renderAlerts(); if (lookup && !lookup.loading && !lookup.missing) renderLookup();
 }
 function renderRatings() {
   const all = Object.values(ratings).filter(r => r.listing);
@@ -718,6 +723,17 @@ function renderRatings() {
 }
 
 // ---------- saved searches
+// ---------- recent alerts: every home a phone alert told you about, whatever the filters say now
+let alerts = [];
+async function loadAlerts() { alerts = await api('/api/alerts'); renderAlerts(); }
+function renderAlerts() {
+  $('#alertsBox').hidden = !alerts.length;
+  const when = t => { const d = new Date(t * 1000), days = Math.floor((new Date().setHours(0,0,0,0) - new Date(d).setHours(0,0,0,0)) / 864e5);
+    const time = d.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+    return days === 0 ? 'today ' + time : days === 1 ? 'yesterday ' + time : d.toLocaleDateString([], {day:'numeric', month:'short'}) + ' ' + time; };
+  $('#alertsList').innerHTML = alerts.map(a => `<div class="alertwhen">🔔 Alerted ${when(a.time)} · ${esc(a.search)}</div>` + cardHTML(a.listing)).join('');
+  bindCards($('#alertsList'), alerts.map(a => a.listing));
+}
 async function loadSaved() {
   const s = await api('/api/searches');
   $('#savedList').innerHTML = s.length ? s.map((x,i) => `<div class="row" data-i="${i}">
@@ -785,7 +801,7 @@ function showTab(name) {
   for (const n of ['search','saved','shortlist']) $('#tab-' + n).hidden = n !== name;
   currentTab = name; saveUI();
 }
-document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { showTab(b.dataset.tab); if (b.dataset.tab === 'saved') loadAlerts().catch(() => {}); });
 
 // ---------- default view (stored server-side so every browser opens in the same place)
 $('#setHome').onclick = async () => {
@@ -843,7 +859,7 @@ map.on('moveend', saveUI);
     else if (s.home.areas?.length && !isReload) { areas = [...s.home.areas]; renderChips(); }
   } else if (ui?.map) map.setView([ui.map.lat, ui.map.lng], ui.map.zoom);
   if (ui?.tab) showTab(ui.tab);
-  await Promise.all([loadRatings().catch(() => {}), loadSaved().catch(() => {})]);
+  await Promise.all([loadRatings().catch(() => {}), loadSaved().catch(() => {}), loadAlerts().catch(() => {})]);
   restoring = false;
   if (phone.matches) setFiltersOpen(false);
   if (ui?.lastSearch) runSearch(ui.lastSearch.useMap, ui.lastSearch.bounds);
