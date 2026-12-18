@@ -845,6 +845,24 @@ $('#f').addEventListener('change', saveUI);
 $('#f').elements.show_not_interested.addEventListener('change', render);
 map.on('moveend', saveUI);
 
+// ---------- windows left open for days: pick up a new app version and fresh data when you come back
+const PAGE_VERSION = '__VERSION__';
+let lastFresh = Date.now();
+async function freshen() {
+  if (document.hidden || restoring || Date.now() - lastFresh < 60e3) return;
+  // never interrupt drawing, editing a saved search, or typing
+  if (sketch || drawing || editing || document.activeElement?.matches('input, select, textarea')) return;
+  lastFresh = Date.now();
+  try {
+    const {version} = await api('/api/version');
+    if (version !== PAGE_VERSION) return location.reload();
+    await Promise.all([loadSaved(), loadAlerts(), loadRatings()]);
+  } catch {}  // server unreachable: try again next time
+}
+document.addEventListener('visibilitychange', freshen);
+window.addEventListener('focus', freshen);
+setInterval(freshen, 5 * 60e3);
+
 (async () => {
   let s = {};
   try { s = await api('/api/settings'); } catch {}

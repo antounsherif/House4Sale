@@ -8,6 +8,7 @@ Usage:
 Standard library only; no installs required.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -708,6 +709,12 @@ def _safe_push(*a):
 
 
 # ---------------------------------------------------------------- web server
+def page_version():
+    """Changes whenever the page does, so windows left open can tell they're out of date."""
+    with open(os.path.join(STATIC_DIR, "index.html"), "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()[:12]
+
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
@@ -741,8 +748,10 @@ class Handler(BaseHTTPRequestHandler):
         if u.path in ("/", "/index.html"):
             with open(os.path.join(STATIC_DIR, "index.html"), "rb") as f:
                 body = f.read()
+            body = body.replace(b"__VERSION__", page_version().encode())
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -774,6 +783,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(load_ratings())
         elif u.path == "/api/settings":
             self._json(load_json(SETTINGS_FILE, {}))
+        elif u.path == "/api/version":
+            self._json({"version": page_version()})
         elif u.path == "/api/alerts":
             self._json(load_json(ALERTS_FILE, []))
         else:
