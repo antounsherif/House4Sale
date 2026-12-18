@@ -47,7 +47,7 @@ header h1{margin:0;font-size:18px;letter-spacing:-.01em}
 header p{margin:2px 0 0;color:var(--muted);font-size:12px}
 .tabs{display:flex;gap:4px;margin-top:10px}
 .tabs button{flex:1;border:1px solid var(--line);background:transparent;color:var(--ink);padding:6px;border-radius:8px;cursor:pointer;font:inherit}
-.tabs button{white-space:nowrap}
+.tabs button{white-space:nowrap;padding:6px 3px}
 .tabs button.todo:not(.on){border-color:var(--new);color:var(--new);font-weight:600}
 .tabs button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
 .scroll{overflow:auto;flex:1;min-height:0}
@@ -191,7 +191,7 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
     <p>Homes for sale from homes.co.nz. Move the map to pick an area, set filters, then search.</p>
     <div class="tabs">
       <button data-tab="search" class="on">Search</button>
-      <button data-tab="alerts" id="alertsTab">Alerts</button>
+      <button data-tab="alerts" id="alertsTab">New alerts</button>
       <button data-tab="saved">Saved<span class="wide"> searches</span></button>
       <button data-tab="shortlist" id="ratingsTab">My ratings</button>
     </div>
@@ -705,6 +705,7 @@ async function loadRatings() {
 async function rate(l, change) {
   const {sold_reason, unseen, first_seen, ...listing} = l;
   ratings = await api('/api/ratings', {method:'POST', body:{listing, ...change}});
+  if (currentTab === 'alerts' && change.rating) movedAlert = l;
   render(); renderRatings(); renderAlerts(); if (lookup && !lookup.loading && !lookup.missing) renderLookup();
 }
 function renderRatings() {
@@ -727,22 +728,21 @@ function renderRatings() {
 
 // ---------- saved searches
 // ---------- recent alerts: every home a phone alert told you about, whatever the filters say now
-let alerts = [];
+let alerts = [], movedAlert = null;  // movedAlert: the home just rated here, so a mis-tap can be undone
 async function loadAlerts() { alerts = await api('/api/alerts'); renderAlerts(); }
 function renderAlerts() {
   const when = t => { const d = new Date(t * 1000), days = Math.floor((new Date().setHours(0,0,0,0) - new Date(d).setHours(0,0,0,0)) / 864e5);
     const time = d.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
     return days === 0 ? 'today ' + time : days === 1 ? 'yesterday ' + time : d.toLocaleDateString([], {day:'numeric', month:'short'}) + ' ' + time; };
-  // Homes you haven't rated yet come first; the tab shows how many are waiting.
-  const rated = a => !!ratings[a.listing.id]?.rating;
-  const todo = alerts.filter(a => !rated(a)), done = alerts.filter(rated);
-  $('#alertsTab').textContent = todo.length ? `Alerts (${todo.length})` : 'Alerts';
+  // Only homes you haven't rated yet: rating one (or Not interested) moves it to My ratings.
+  const todo = alerts.filter(a => !ratings[a.listing.id]?.rating);
+  $('#alertsTab').textContent = todo.length ? `New alerts (${todo.length})` : 'New alerts';
   $('#alertsTab').classList.toggle('todo', todo.length > 0);
-  const group = (title, list) => list.length ? `<div class="group">${title} · ${list.length}</div>` +
-    list.map(a => `<div class="alertwhen">🔔 Alerted ${when(a.time)} · ${esc(a.search)}</div>` + cardHTML(a.listing)).join('') : '';
-  $('#alertsList').innerHTML = group('Not rated yet', todo) + group('Already rated', done)
-    || '<div class="empty">No alerts yet. When a saved search finds a new home, you get a phone notification and the home is kept here for 60 days.</div>';
-  bindCards($('#alertsList'), [...todo, ...done].map(a => a.listing));
+  const moved = movedAlert && ratings[movedAlert.id]?.rating ? `<div class="editing"><span><b>${esc(movedAlert.address.split(',')[0])}</b> moved to My ratings as ${esc(RATINGS.find(([k]) => k === ratings[movedAlert.id].rating)[1])}</span><button type="button" id="undoMove">Undo</button></div>` : '';
+  $('#alertsList').innerHTML = moved + (todo.map(a => `<div class="alertwhen">🔔 Alerted ${when(a.time)} · ${esc(a.search)}</div>` + cardHTML(a.listing)).join('')
+    || '<div class="empty">No new alerts. When a saved search finds a new home, you get a phone notification and the home waits here until you rate it (up to 60 days). Homes you’ve rated are in My ratings.</div>');
+  bindCards($('#alertsList'), todo.map(a => a.listing));
+  if (moved) $('#undoMove').onclick = () => { const l = movedAlert; movedAlert = null; rate(l, {rating: null}); };
 }
 async function loadSaved() {
   const s = await api('/api/searches');
@@ -811,7 +811,7 @@ function showTab(name) {
   for (const n of ['search','alerts','saved','shortlist']) $('#tab-' + n).hidden = n !== name;
   currentTab = name; saveUI();
 }
-document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { showTab(b.dataset.tab); if (b.dataset.tab === 'alerts') loadAlerts().catch(() => {}); });
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { showTab(b.dataset.tab); movedAlert = null; if (b.dataset.tab === 'alerts') loadAlerts().catch(() => {}); });
 
 // ---------- default view (stored server-side so every browser opens in the same place)
 $('#setHome').onclick = async () => {

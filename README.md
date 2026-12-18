@@ -37,7 +37,7 @@ To use ntfy (free, no account):
 
 Anyone who knows the topic name can read the notifications (addresses and prices of new listings), so keep it random. You can also point it at a self-hosted ntfy server by entering a full URL such as `https://ntfy.example.com/house4sale`.
 
-Every home you get an alert about is also kept in the **Alerts** tab for 60 days. The number on the tab is how many you haven't rated yet. That way you can still find it after your search's filters would hide it, for example once it's older than "Listed within 24 hours".
+Every home you get an alert about also waits in the **New alerts** tab until you rate it (up to 60 days); the number on the tab is how many are waiting. Rating it, including Not interested, moves it to **My ratings**. That way you can still find it after your search's filters would hide it, for example once it's older than "Listed within 24 hours".
 
 To run a check by hand:
 
