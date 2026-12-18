@@ -39,13 +39,15 @@ Anyone who knows the topic name can read the notifications (addresses and prices
 
 Every home you get an alert about also waits in the **New alerts** tab until you rate it (up to 60 days); the number on the tab is how many are waiting. Rating it, including Not interested, moves it to **My ratings**. That way you can still find it after your search's filters would hide it, for example once it's older than "Listed within 24 hours".
 
+Only saved searches create alerts; searches you run yourself don't. A new home that matches a saved search always alerts once, even if it has already shown up in the Search tab, unless you've rated it or had already seen it when you saved (or last edited) that search.
+
 To run a check by hand:
 
 ```bash
 python3 app.py check
 ```
 
-This runs every saved search and prints listings you haven't seen before. On macOS it also shows a desktop notification.
+This runs every saved search and prints homes it hasn't alerted you about yet. On macOS it also shows a desktop notification.
 
 ## Notes
 

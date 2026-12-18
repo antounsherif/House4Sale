@@ -36,6 +36,7 @@ DATA_DIR = os.environ.get("DATA_DIR") or os.path.join(ROOT, "data")
 STATIC_DIR = os.path.join(ROOT, "static")
 SEARCHES_FILE = os.path.join(DATA_DIR, "searches.json")
 SEEN_FILE = os.path.join(DATA_DIR, "seen.json")
+ALERTED_FILE = os.path.join(DATA_DIR, "alerted.json")  # {listing id: when}; never alert twice
 ALERTS_FILE = os.path.join(DATA_DIR, "alerts.json")  # homes you were alerted about, newest first
 SHORTLIST_FILE = os.path.join(DATA_DIR, "shortlist.json")  # legacy; migrated into ratings
 RATINGS_FILE = os.path.join(DATA_DIR, "ratings.json")
@@ -522,27 +523,40 @@ def record_alerts(search_name, listings):
         save_json(ALERTS_FILE, alerts)
 
 
+def new_for_search(s, listings, seen, alerted, ratings):
+    """Homes this saved search hasn't told you about. Having shown up in the app since the search
+    was saved doesn't count as told (opening the app re-runs your last search). Skipped: homes
+    already alerted, already rated, or already seen when you saved or last edited the search."""
+    since = s.get("edited") or s.get("created") or 0
+    return [l for l in listings
+            if l["id"] not in alerted
+            and not (ratings.get(l["id"]) or {}).get("rating")
+            and not (l["id"] in seen and seen[l["id"]] <= since)]
+
+
 def check_saved_searches():
     searches = load_json(SEARCHES_FILE, [])
     if not searches:
         print("No saved searches yet. Save one from the web app first.")
         return
-    seen = load_json(SEEN_FILE, {})
-    total_new = 0
+    alerted = load_json(ALERTED_FILE, None)
+    if alerted is None:  # first run with this file: start from the alerts already sent
+        alerted = {a["listing"]["id"]: a["time"] for a in load_json(ALERTS_FILE, [])}
+    total_new, checked = 0, {}
     for s in searches:
         res = search(s["bounds"], s["filters"], mark_seen=False)
-        not_interested = {k for k, v in load_ratings().items() if v.get("rating") == "not"}
-        new = [l for l in res["listings"] if l["id"] not in seen and l["id"] not in not_interested]
+        new = new_for_search(s, res["listings"], load_json(SEEN_FILE, {}), alerted, load_ratings())
         print(f"\n== {s['name']}: {len(res['listings'])} matches, {len(new)} new")
         for l in new:
             print(f"  NEW  {l['address']}  | {l['beds'] or '?'}bd {l['baths'] or '?'}ba "
                   f"| land {int(l['land_area']) if l['land_area'] else '?'}m² "
                   f"| {l['display_price']} (est {l['estimate'] or '?'})\n       {l['url']}")
         for l in new:
-            seen[l["id"]] = time.time()
+            alerted[l["id"]] = time.time()
         if new:
             record_alerts(s["name"], new)
-        s["last_checked"] = time.time()
+            save_json(ALERTED_FILE, alerted)
+        checked[s["name"]] = time.time()
         total_new += len(new)
         if new:
             notify("House4Sale", f"{len(new)} new listing(s) for “{s['name']}”")
@@ -564,7 +578,16 @@ def check_saved_searches():
                 push(title, message, first["url"] if len(new) == 1 else None, subtitle, first.get("image"))
             except Exception as e:
                 print("Push notification failed:", e)
+    save_json(ALERTED_FILE, alerted)
+    # re-read both files: the app may have changed them while this was running
+    seen = load_json(SEEN_FILE, {})
+    for i, t in alerted.items():
+        seen.setdefault(i, t)
     save_json(SEEN_FILE, seen)
+    searches = load_json(SEARCHES_FILE, [])
+    for s in searches:
+        if s["name"] in checked:
+            s["last_checked"] = checked[s["name"]]
     save_json(SEARCHES_FILE, searches)
     print(f"\nDone. {total_new} new listing(s).")
 
