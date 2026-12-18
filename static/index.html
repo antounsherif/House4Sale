@@ -47,6 +47,8 @@ header h1{margin:0;font-size:18px;letter-spacing:-.01em}
 header p{margin:2px 0 0;color:var(--muted);font-size:12px}
 .tabs{display:flex;gap:4px;margin-top:10px}
 .tabs button{flex:1;border:1px solid var(--line);background:transparent;color:var(--ink);padding:6px;border-radius:8px;cursor:pointer;font:inherit}
+.tabs button{white-space:nowrap}
+.tabs button.todo:not(.on){border-color:var(--new);color:var(--new);font-weight:600}
 .tabs button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
 .scroll{overflow:auto;flex:1;min-height:0}
 form{padding:12px 16px;display:grid;grid-template-columns:1fr 1fr;gap:8px 10px;border-bottom:1px solid var(--line)}
@@ -157,7 +159,7 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
   aside{order:2;border-right:0;border-top:1px solid var(--line)}
   header{padding:8px 12px 6px}
   header h1{font-size:16px} header p{display:none}
-  .tabs{margin-top:6px} .tabs button{padding:8px 4px;font-size:13px}
+  .tabs{margin-top:6px;clear:right} .tabs button{padding:8px 4px;font-size:13px} .tabs .wide{display:none}
   .scroll{padding-bottom:env(safe-area-inset-bottom)}
   form{padding:10px 12px}
   /* iOS zooms into any text box smaller than 16px */
@@ -189,7 +191,8 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
     <p>Homes for sale from homes.co.nz. Move the map to pick an area, set filters, then search.</p>
     <div class="tabs">
       <button data-tab="search" class="on">Search</button>
-      <button data-tab="saved">Saved searches</button>
+      <button data-tab="alerts" id="alertsTab">Alerts</button>
+      <button data-tab="saved">Saved<span class="wide"> searches</span></button>
       <button data-tab="shortlist" id="ratingsTab">My ratings</button>
     </div>
   </header>
@@ -254,12 +257,9 @@ input,select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid
     <div class="list" id="list"></div>
   </div>
 
+  <div class="scroll" id="tab-alerts" hidden><div class="list" id="alertsList"></div></div>
   <div class="scroll" id="tab-saved" hidden>
     <div class="saved" id="savedList"></div>
-    <div id="alertsBox" hidden>
-      <div class="group" style="padding:0 16px">Recent alerts <small style="font-weight:400">(homes your saved searches told you about)</small></div>
-      <div class="list" id="alertsList"></div>
-    </div>
     <div class="notify">
       <b>Phone notifications for new listings</b>
       <span>Saved searches are checked every 2 hours (7am–9pm) and new homes are sent to your phone through whichever channels are filled in. Leave a box empty to turn that channel off.</span>
@@ -635,7 +635,10 @@ function bindCards(root, list) {
     // Clicking anywhere on the card opens the listing; controls inside it do their own thing.
     c.onclick = ev => { if (!ev.target.closest('button, input, a') && l.url) window.open(l.url, '_blank', 'noopener'); };
     c.querySelector('.locate')?.addEventListener('click', () => {
-      map.setView([l.lat, l.lng], Math.max(map.getZoom(), 16)); markers[l.id]?.openPopup(); });
+      map.setView([l.lat, l.lng], Math.max(map.getZoom(), 16));
+      const m = markers[l.id];
+      if (m && map.hasLayer(m)) m.openPopup();
+      else L.popup().setLatLng([l.lat, l.lng]).setContent(`<b>${esc(l.address)}</b><br>${esc(l.display_price || '')}`).openOn(map); });
     c.querySelectorAll('.rate button').forEach(b => b.onclick = () =>
       rate(l, {rating: ratings[l.id]?.rating === b.dataset.r ? null : b.dataset.r}));  // click again to clear
     const note = c.querySelector('.notein');
@@ -692,11 +695,11 @@ function drawRated() {
 
 // ---------- ratings (stored in data/ratings.json, with a snapshot of the listing)
 async function loadRatings() {
-  ratings = await api('/api/ratings'); renderRatings(); drawRated();
+  ratings = await api('/api/ratings'); renderRatings(); renderAlerts(); drawRated();
   // Re-check rated homes on homes.co.nz in the background (sold? price out yet?); at most hourly per home.
   api('/api/ratings/refresh', {method:'POST', body:{}}).then(r => {
     if (JSON.stringify(r) === JSON.stringify(ratings)) return;
-    ratings = r; renderRatings(); drawRated(); render();
+    ratings = r; renderRatings(); renderAlerts(); drawRated(); render();
   }).catch(() => {});
 }
 async function rate(l, change) {
@@ -727,12 +730,19 @@ function renderRatings() {
 let alerts = [];
 async function loadAlerts() { alerts = await api('/api/alerts'); renderAlerts(); }
 function renderAlerts() {
-  $('#alertsBox').hidden = !alerts.length;
   const when = t => { const d = new Date(t * 1000), days = Math.floor((new Date().setHours(0,0,0,0) - new Date(d).setHours(0,0,0,0)) / 864e5);
     const time = d.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
     return days === 0 ? 'today ' + time : days === 1 ? 'yesterday ' + time : d.toLocaleDateString([], {day:'numeric', month:'short'}) + ' ' + time; };
-  $('#alertsList').innerHTML = alerts.map(a => `<div class="alertwhen">🔔 Alerted ${when(a.time)} · ${esc(a.search)}</div>` + cardHTML(a.listing)).join('');
-  bindCards($('#alertsList'), alerts.map(a => a.listing));
+  // Homes you haven't rated yet come first; the tab shows how many are waiting.
+  const rated = a => !!ratings[a.listing.id]?.rating;
+  const todo = alerts.filter(a => !rated(a)), done = alerts.filter(rated);
+  $('#alertsTab').textContent = todo.length ? `Alerts (${todo.length})` : 'Alerts';
+  $('#alertsTab').classList.toggle('todo', todo.length > 0);
+  const group = (title, list) => list.length ? `<div class="group">${title} · ${list.length}</div>` +
+    list.map(a => `<div class="alertwhen">🔔 Alerted ${when(a.time)} · ${esc(a.search)}</div>` + cardHTML(a.listing)).join('') : '';
+  $('#alertsList').innerHTML = group('Not rated yet', todo) + group('Already rated', done)
+    || '<div class="empty">No alerts yet. When a saved search finds a new home, you get a phone notification and the home is kept here for 60 days.</div>';
+  bindCards($('#alertsList'), [...todo, ...done].map(a => a.listing));
 }
 async function loadSaved() {
   const s = await api('/api/searches');
@@ -798,10 +808,10 @@ $('#save').onclick = () => saveSearch(!!editing);
 // ---------- tabs
 function showTab(name) {
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name));
-  for (const n of ['search','saved','shortlist']) $('#tab-' + n).hidden = n !== name;
+  for (const n of ['search','alerts','saved','shortlist']) $('#tab-' + n).hidden = n !== name;
   currentTab = name; saveUI();
 }
-document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { showTab(b.dataset.tab); if (b.dataset.tab === 'saved') loadAlerts().catch(() => {}); });
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { showTab(b.dataset.tab); if (b.dataset.tab === 'alerts') loadAlerts().catch(() => {}); });
 
 // ---------- default view (stored server-side so every browser opens in the same place)
 $('#setHome').onclick = async () => {
