@@ -601,7 +601,7 @@ def short_money(v):
     return f"${v / 1e6:.2f}".rstrip("0").rstrip(".") + "M" if v >= 1e6 else f"${round(v / 1e3)}K"
 
 
-def refresh_rated(min_age=2 * 3600):
+def refresh_rated(min_age=30 * 60):  # well under the 2-hourly timer, so its jitter never skips a run
     """Re-check homes you rated Potential/Good/Excellent on homes.co.nz: still for sale, sold
     (and for how much, once the price is public), or off the market. The result is stored on
     the rating as "market"; a phone alert goes out when one sells and again when its price shows up."""
